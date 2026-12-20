@@ -1,0 +1,10 @@
+@import "tailwindcss";
+@import "@fontsource-variable/geist";
+
+@theme inline {
+  --font-sans: "Geist Variable", sans-serif;
+}
+
+html {
+  @apply bg-black font-sans;
+}

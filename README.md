@@ -1,0 +1,132 @@
+# particlepair
+
+<p align="center"><img src=".github/particlepair.gif" width="240" height="240" alt="A ball of glowing white dust, shimmering"></p>
+
+A ball of glowing dust that carries a 64-bit id, and the reader that gets the id back out through a phone's camera.
+
+**Demo: [particlepair.vastamaki.dev](https://particlepair.vastamaki.dev)**. Open it on a desktop, then again on a phone, and point the phone at the ball.
+
+The code is not visible. A phone pointed at the ball for about a second reads it. It is made for handing a short id from one screen to a phone: signing in, pairing, opening the right page.
+
+## Install
+
+```bash
+bun add github:vastamaki/particlepair
+```
+
+The package ships as TypeScript source with no build step; your bundler compiles it. React is optional.
+
+## Use
+
+The screen that shows the ball:
+
+```tsx
+import { ParticlePair } from "@vastamaki/particlepair/react";
+
+<ParticlePair id={sessionId} className="size-80" />;
+```
+
+`id` is 8 bytes (`Uint8Array`) or the same as 11 characters of base64url. To carry a short text instead (at most 8 bytes of UTF-8), give `text` and turn what the phone read back with `idToText`.
+
+The phone that reads it:
+
+```tsx
+import { ParticlePairScanner } from "@vastamaki/particlepair/react";
+
+<ParticlePairScanner className="aspect-square w-full" onFound={(id, code) => claim(code)} />;
+```
+
+It opens the back camera, reads in a worker and calls `onFound` once with the 8 bytes and their base64url. It needs https or localhost, as any camera does.
+
+Without React:
+
+```ts
+import { createScanner, mountParticlePair, ParticlePairReader } from "@vastamaki/particlepair";
+
+const pair = mountParticlePair(element, { id }); // the ball
+const scanner = createScanner({ onFound }); // push(ImageData, seconds) frames into it
+const reader = new ParticlePairReader(); // or read frames yourself, on any thread
+```
+
+### `<ParticlePair>` props
+
+| Prop          | Default    |                                                                                                               |
+| ------------- | ---------- | ------------------------------------------------------------------------------------------------------------- |
+| `id` / `text` | none       | What to carry. Changing it melts the old code into the new one. With neither, the ball has no code.           |
+| `look`        | `"nebula"` | `"nebula"`, `"dust"` or `"glow"`.                                                                             |
+| `color`       | a blue     | Any CSS colour; only its hue is used, and white gives white. Nebula has its own three colours and ignores it. |
+| `strength`    | `1`        | How strongly the code is drawn. More reads sooner and shows more.                                             |
+| `spin`        | `0.25`     | How fast the code turns, in radians a second. The scanner must be given the same.                             |
+| `backend`     | `"auto"`   | WebGPU where it works, WebGL2 otherwise. Or force `"webgpu"` or `"webgl"`.                                    |
+| `quality`     | `"auto"`   | Share of sparks drawn, 0.25 to 1. `"auto"` draws fewer when frames run long.                                  |
+| `fps`         | `60`       | The most frames drawn a second, whatever the screen's own rate.                                               |
+| `paused`      | `false`    | Stops drawing.                                                                                                |
+
+There are also `maxPixels` and the callbacks `onBackend`, `onQuality`, `onFallback`, `onError`, `onFrame` and `handle`.
+
+### `<ParticlePairScanner>` props
+
+| Prop                     |                                                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `onFound`                | Once, with the id as bytes and as base64url.                                                                  |
+| `onStatus`               | After every frame: `searching`, `reading` with a `progress` from 0 to 1, or `found`.                          |
+| `onCamera`               | `starting`, `live`, `denied` or `unavailable`.                                                                |
+| `paused`                 | Stops reading; the camera stays on. Unpausing starts a new scan.                                              |
+| `spin`                   | The turning rate, where the ball was given another than the default.                                          |
+| `exposure`, `onExposure` | Asks the camera for more or less exposure, in stops, and tells what it answered. Only some browsers allow it. |
+| `children`               | Drawn over the camera's picture: a ring to aim with, a hint.                                                  |
+
+## Looks
+
+| Look     | Sparks                |                                                                    |
+| -------- | --------------------- | ------------------------------------------------------------------ |
+| `nebula` | 200 000, half alight  | Dust in teal, magenta and blue that drifts and fades. The default. |
+| `dust`   | 200 000, half alight  | The same dust in one hue of your choice.                           |
+| `glow`   | 1 400 000, all alight | A smooth glowing ball in one hue.                                  |
+
+All three carry the same code in the same way.
+
+## How it works
+
+1. **The id becomes 160 bits.** 8 bytes of id, a CRC-16 and 10 Reed–Solomon parity bytes. The extra bits let a noisy reading still give the right id, and keep noise from reading as one.
+2. **Each bit is one wave.** There are no cells. Every bit is the sign of one smooth spiral wave of light over the disc, and one more wave of fixed sign, the pilot, tells which way up the code is. Added together the waves look like cloud.
+3. **The code is weak, and it turns.** The ball is drawn as drifting sparks. The code only changes a spark's brightness by about a tenth, which is less than the difference between one spark and the next, so neither an eye nor a single camera frame finds it. The code also turns slowly about the middle at a known rate.
+4. **The reader adds frames up.** It finds the ball in each camera frame, lays it flat, turns it back by the clock and adds it to a running sum. The code stays put in the sum and grows; the grain is different in every frame and averages away.
+5. **The nearest id wins.** The reader measures the 160 waves in the sum, weighs each bit by how sure it is, and looks for the valid codeword closest to the reading. It accepts an id only when at most 18 of the 160 bits disagree; grain alone never came closer than 24.
+
+The details are in the source: `src/code/` (framing and waves), `src/render/` (drawing, in WebGPU and WebGL2), `src/read/` (the reader), `src/react/` (the two components) and `src/testing/` (a model phone camera for the tests).
+
+## Run the example
+
+```bash
+bun install
+bun dev
+```
+
+It opens on https://localhost:5273, and on the same port at this machine's network address for a phone. The certificate is self-signed, so the browser warns once.
+
+A desktop shows the ball, in Glow and white to begin with, and one card of controls; it checks itself by reading the ball back through a simulated phone camera. A phone opens the scanner. The address takes `?id=`, `?look=`, `?color=`, `?backend=`, `?strength=`, `?spin=`, `?exposure=` and `?hand=`, and `?phone` shows the phone's page on a desktop.
+
+Under `bun dev` the phone's page has a **Record** button that sends one scan's camera frames to the dev server (`example/captures/`). A production build has neither the button nor the endpoint. `example/Dockerfile` builds the example into an nginx image.
+
+## Check
+
+```bash
+bun run test
+bun run typecheck
+bun run check
+```
+
+## Limits
+
+- **Measured on one phone.** An iPhone in Safari read the ball off a desktop monitor in about a second and a half. Other phones, screens and lighting have not been measured.
+- **The whole ball must be in the camera's picture, on a dark ground.**
+- **Ball and scanner must agree on `spin`.**
+- **A slower turn or a weaker code takes longer to read.**
+- **One exactly drawn frame can hold the code.** With no camera in between, a single frame of the default look is often enough for the reader. Through a real camera it is not.
+- **It carries 8 bytes**: an id or a very short text, not a link.
+- **The id is not a secret.** Anyone who can see the ball can read it. The server must decide what an id is worth.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](LICENSE). Free for personal, research and other noncommercial use. Commercial use is not allowed without a separate licence from the author.

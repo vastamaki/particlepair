@@ -1,0 +1,45 @@
+{
+  "name": "@vastamaki/particlepair",
+  "version": "0.1.0",
+  "description": "A ball of glowing dust that carries a hidden 64-bit id, and the reader that gets the id back out through a phone's camera. WebGPU and WebGL2, with React components.",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./react": "./src/react/index.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "workspaces": [
+    "example"
+  ],
+  "scripts": {
+    "dev": "bun run --cwd example dev",
+    "build": "bun run --cwd example build",
+    "typecheck": "tsc --noEmit && bun run --cwd example typecheck",
+    "test": "bun test --timeout 120000 src",
+    "check": "biome check",
+    "format": "biome check --write"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "react": "^19.3.1",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@webgpu/types": "^0.1.74"
+  }
+}
