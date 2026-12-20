@@ -2,7 +2,7 @@
 # build context is the repo root, the example imports the package source
 
 # built once, same bundle on every arch
-FROM --platform=$BUILDPLATFORM oven/bun:1.4 AS build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5 AS build
 WORKDIR /app
 ENV BUN_INSTALL_CACHE_DIR=/bun-cache
 COPY package.json bun.lock ./
