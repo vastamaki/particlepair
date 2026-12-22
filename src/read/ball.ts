@@ -9,6 +9,8 @@ export interface Ball {
   a: number;
   b: number;
   d: number;
+  // light around the ball, from the room or an LCD's own glow
+  sky: number;
 }
 
 interface Blob {
@@ -86,6 +88,9 @@ interface Rough {
   area: number;
 }
 
+// share of the picture surely darker than the ball
+const GROUND = 0.4;
+
 function roughBalls(img: Gray): Rough[] {
   const { small, scale } = shrink(img, 160);
   const { width: w, height: h, data } = small;
@@ -97,9 +102,16 @@ function roughBalls(img: Gray): Rough[] {
     above += counts[bright] as number;
     if (above > data.length * 0.01) break;
   }
+  // an LCD's black is grey in a lit room, so cut from there too, not just from zero
+  let ground = 0;
+  for (let below = 0; ground < 255; ground++) {
+    below += counts[ground] as number;
+    if (below >= data.length * GROUND) break;
+  }
   const found: Rough[] = [];
-  for (const share of [0.5, 0.3, 0.18]) {
-    const level = Math.max(10, bright * share);
+  const cuts = [0.5, 0.3, 0.18].flatMap((share) => [bright * share, ground + (bright - ground) * share]);
+  for (const cut of cuts) {
+    const level = Math.max(10, cut);
     const mask = new Uint8Array(w * h);
     for (let i = 0; i < data.length; i++) if ((data[i] as number) > level) mask[i] = 1;
     for (const b of blobs(w, h, mask)) {
@@ -115,7 +127,7 @@ function roughBalls(img: Gray): Rough[] {
       found.push({ x, y, r, area: b.area * scale * scale });
     }
   }
-  return found.sort((p, q) => q.area - p.area).slice(0, 3);
+  return found.sort((p, q) => q.area - p.area).slice(0, 5);
 }
 
 // in rim radii, sky is measured in the band past the window
@@ -129,6 +141,7 @@ function weigh(img: Gray, guess: Ball, rounds = 6): Ball | null {
   const { width, height, data } = img;
   let { x: cx, y: cy, a, b, d } = guess;
   const sky = new Uint32Array(256);
+  let around = 0;
   for (let round = 0; round < rounds; round++) {
     const det = a * d - b * b;
     if (!(det > 1)) return null;
@@ -162,6 +175,7 @@ function weigh(img: Gray, guess: Ball, rounds = 6): Ball | null {
       seen += sky[dark] as number;
       if (seen >= skyCount / 2) break;
     }
+    around = dark;
     let w = 0;
     let wx = 0;
     let wy = 0;
@@ -208,7 +222,7 @@ function weigh(img: Gray, guess: Ball, rounds = 6): Ball | null {
   const mean = (a + d) / 2;
   const diff = Math.hypot((a - d) / 2, b);
   if ((mean - diff) / (mean + diff) < 0.5 || mean - diff < 12) return null;
-  return { x: cx, y: cy, a, b, d };
+  return { x: cx, y: cy, a, b, d, sky: around };
 }
 
 export interface Found {
@@ -230,7 +244,14 @@ export function findBall(img: Gray, near: (Ball & { scale: number }) | null = nu
   for (const guess of roughBalls(img)) {
     const scale = Math.max(1, Math.round(guess.r / 100));
     const level = scale === 1 ? img : shrinkBy(img, scale);
-    const ball = weigh(level, { x: guess.x / scale, y: guess.y / scale, a: guess.r / scale, b: 0, d: guess.r / scale });
+    const ball = weigh(level, {
+      x: guess.x / scale,
+      y: guess.y / scale,
+      a: guess.r / scale,
+      b: 0,
+      d: guess.r / scale,
+      sky: 0,
+    });
     if (ball) return { ball, level, scale };
   }
   return null;

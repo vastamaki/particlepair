@@ -9,6 +9,8 @@ import {
 import { useState } from "react";
 
 const FIRST_ID = "AQIDBAUGBwg";
+// in a dark room white clips all three channels at once and the code is gone, this clips one at a time
+const FIRST_COLOR = "#58a6ff";
 const BACKENDS: readonly BackendChoice[] = ["auto", "webgpu", "webgl"];
 
 const query = new URLSearchParams(location.search);
@@ -36,7 +38,7 @@ export function askedExposure(): number | undefined {
 export function useBall() {
   const [id, setId] = useState(() => query.get("id") ?? FIRST_ID);
   const [text, setText] = useState("");
-  const [color, setColor] = useState(() => query.get("color") ?? "#ffffff");
+  const [color, setColor] = useState(() => query.get("color") ?? FIRST_COLOR);
   const [backend, setBackend] = useState<BackendChoice>(
     () => BACKENDS.find((choice) => choice === query.get("backend")) ?? "auto",
   );

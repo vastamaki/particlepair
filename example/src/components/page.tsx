@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ScrollArea } from "@/components/scroll-area";
 
 export function Page({ children }: { children: ReactNode }) {
   return (
@@ -8,19 +9,28 @@ export function Page({ children }: { children: ReactNode }) {
   );
 }
 
+export function Split({ ball, children }: { ball: ReactNode; children: ReactNode }) {
+  return (
+    <div className="flex h-full max-md:flex-col">
+      <div className="relative min-h-0 min-w-0 flex-1">{ball}</div>
+      {children}
+    </div>
+  );
+}
+
 export function Card({ children, foot = false, over }: { children: ReactNode; foot?: boolean; over?: ReactNode }) {
   if (foot)
     return (
       <div className="absolute inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col gap-3">
         {over}
-        <aside className="flex max-h-[60dvh] flex-col overflow-y-auto rounded-2xl border border-white/10 bg-neutral-950/70 shadow-2xl shadow-black/60 backdrop-blur-xl">
-          {children}
+        <aside className="flex max-h-[60dvh] flex-col overflow-hidden rounded-2xl border border-white/10 bg-neutral-950/70 shadow-2xl shadow-black/60 backdrop-blur-xl">
+          <ScrollArea>{children}</ScrollArea>
         </aside>
       </div>
     );
   return (
-    <aside className="absolute top-4 right-4 flex max-h-[calc(100dvh-2rem)] w-80 flex-col overflow-y-auto rounded-2xl border border-white/10 bg-neutral-950/70 shadow-2xl shadow-black/60 backdrop-blur-xl max-sm:inset-x-3 max-sm:w-auto">
-      {children}
+    <aside className="m-4 ml-0 flex max-h-[calc(100dvh-2rem)] w-80 shrink-0 flex-col self-start overflow-hidden rounded-2xl border border-white/10 bg-neutral-950/70 max-md:m-3 max-md:mt-0 max-md:max-h-[50dvh] max-md:w-auto max-md:self-stretch">
+      <ScrollArea>{children}</ScrollArea>
     </aside>
   );
 }

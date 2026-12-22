@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { toBase64Url } from "../code/frame";
 import { LOOK_NAMES, LOOKS, type LookName } from "../render/look";
 import { dustCamera, dustOf, rng, SHOT } from "../testing/camera";
-import { SHAKY, STEADY, STILL } from "../testing/hand";
+import { SHAKY, STEADY } from "../testing/hand";
 import { ParticlePairReader } from "./reader";
 import { bitsOf, FPS, ids, scan } from "./reader.fixture";
 import { createScanner } from "./scanner";
@@ -25,23 +25,19 @@ describe("the default look", () => {
     expect(scan(id, look, { ...SHOT, hand: STEADY, ...shot }, 2).id).toBe(code);
   });
 
-  test("at half strength no one frame holds the code, even drawn exactly", () => {
-    const exact = { ...SHOT, hand: STILL, veil: 0, noise: 0, blur: 0.6, chromaHalved: false };
-    const cam = dustCamera(bitsOf(id), dustOf(LOOKS[look], 0.5), exact, 7);
-    let alone = 0;
-    for (let i = 0; i < 40; i++)
-      if (new ParticlePairReader().read(cam.frame(i / FPS), exact.width, exact.height, 0).kind === "found") alone++;
-    expect(alone).toBe(0);
-    // spun faster here, the default turn is too slow at half strength
-    const quick = { ...dustOf(LOOKS[look], 0.5), spin: 2.4 };
-    const shaky = dustCamera(bitsOf(id), quick, { ...SHOT, hand: SHAKY }, 8);
-    const reader = new ParticlePairReader({ spin: 2.4 });
-    let found: string | null = null;
-    for (let i = 0; i < 150 && !found; i++) {
-      const status = reader.read(shaky.frame(i / FPS), SHOT.width, SHOT.height, i / FPS);
-      if (status.kind === "found") found = toBase64Url(status.id);
-    }
-    expect(found).toBe(code);
+  test("taking the dust's clumps out is what makes it readable", () => {
+    const shot = { ...SHOT, hand: SHAKY };
+    const read = (even: number) => {
+      const cam = dustCamera(bitsOf(id), { ...dustOf(LOOKS[look]), even }, shot, 8);
+      const reader = new ParticlePairReader();
+      for (let i = 0; i < 45; i++) {
+        const status = reader.read(cam.frame(i / FPS), shot.width, shot.height, i / FPS);
+        if (status.kind === "found") return toBase64Url(status.id);
+      }
+      return null;
+    };
+    expect(read(0)).toBeNull();
+    expect(read(1)).toBe(code);
   }, 30_000);
 
   test("one ball after another gives one of their ids, never a mix, and the second after a reset", () => {

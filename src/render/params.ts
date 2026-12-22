@@ -43,6 +43,8 @@ const SLOTS = {
   second: [10, "xyz"],
   secondTo: [10, "w"],
   third: [11, "xyz"],
+  // 0 leaves the dust's clumps, 1 takes them out
+  even: [11, "w"],
 } as const satisfies Record<string, readonly [number, string]>;
 
 type Slot = keyof typeof SLOTS;
@@ -54,6 +56,7 @@ export const PARAMS = PARAM_VECS * 4;
 
 const offset = (slot: Slot) => SLOTS[slot][0] * 4 + "xyzw".indexOf(SLOTS[slot][1][0]!);
 export const RADIUS_AT = offset("radius");
+export const EVEN_AT = offset("even");
 
 const names = (block: string) =>
   Object.fromEntries(
@@ -118,6 +121,7 @@ export function writeParams(out: Float32Array, frame: Frame) {
   put("second", ...at(1)[0]);
   put("secondTo", at(0)[1] + (palette.length > 1 ? at(1)[1] : 1));
   put("third", ...at(2)[0]);
+  put("even", look.even);
   put("spinCos", Math.cos(spin));
   put("spinSin", Math.sin(spin));
   out.set(BALL_LIGHT_TABLE, LIGHT_AT * 4);

@@ -90,9 +90,10 @@ All three carry the same code in the same way.
 
 1. **The id becomes 160 bits.** 8 bytes of id, a CRC-16 and 10 Reed–Solomon parity bytes. The extra bits let a noisy reading still give the right id, and keep noise from reading as one.
 2. **Each bit is one wave.** There are no cells. Every bit is the sign of one smooth spiral wave of light over the disc, and one more wave of fixed sign, the pilot, tells which way up the code is. Added together the waves look like cloud.
-3. **The code is weak, and it turns.** The ball is drawn as drifting sparks. The code only changes a spark's brightness by about a tenth, which is less than the difference between one spark and the next, so neither an eye nor a single camera frame finds it. The code also turns slowly about the middle at a known rate.
-4. **The reader adds frames up.** It finds the ball in each camera frame, lays it flat, turns it back by the clock and adds it to a running sum. The code stays put in the sum and grows; the grain is different in every frame and averages away.
-5. **The nearest id wins.** The reader measures the 160 waves in the sum, weighs each bit by how sure it is, and looks for the valid codeword closest to the reading. It accepts an id only when at most 18 of the 160 bits disagree; grain alone never came closer than 24.
+3. **The code is weak, and it turns.** The ball is drawn as drifting sparks. The code only changes a spark's brightness by 3 to 9 percent, which is less than the difference between one spark and the next, so an eye does not find it. The code also turns slowly about the middle at a known rate.
+4. **The ball takes its own noise out.** Dust clumps by chance, and to a reader those clumps are noise as strong as the code. The drawing knows the light it meant to show, so every frame it compares that with a coarse copy of what it drew and evens the difference out. The grain stays and the clumps go, which is why the code can be this weak (`src/render/even.ts`).
+5. **The reader adds frames up.** It finds the ball in each camera frame, takes off the light of the room and of the screen's own black, lays the ball flat, turns it back by the clock and adds it to a running sum. The code stays put in the sum and grows; the grain is different in every frame and averages away. It also works out from the sum how large the ball really is and how far the screen is turned away from the camera, and frames that are white or smeared count for less.
+6. **The nearest id wins.** The reader measures the 160 waves in the sum, weighs each bit by how sure it is, and looks for the valid codeword closest to the reading. All waves are drawn equally strong, so one that stands far above the rest is a slope in the light and hardly counts. It accepts an id only when the reading and the codeword correlate by 0.775 or more; in recordings from a phone, grain alone never got over 0.735.
 
 The details are in the source: `src/code/` (framing and waves), `src/render/` (drawing, in WebGPU and WebGL2), `src/read/` (the reader), `src/react/` (the two components) and `src/testing/` (a model phone camera for the tests).
 
@@ -105,7 +106,7 @@ bun dev
 
 It opens on https://localhost:5273, and on the same port at this machine's network address for a phone. The certificate is self-signed, so the browser warns once.
 
-A desktop shows the ball, in Glow and white to begin with, and one card of controls; it checks itself by reading the ball back through a simulated phone camera. A phone opens the scanner. The address takes `?id=`, `?look=`, `?color=`, `?backend=`, `?strength=`, `?spin=`, `?exposure=` and `?hand=`, and `?phone` shows the phone's page on a desktop.
+A desktop shows the ball, in Glow and light blue to begin with, and one card of controls; it checks itself by reading the ball back through a simulated phone camera. A phone opens the scanner. The address takes `?id=`, `?look=`, `?color=`, `?backend=`, `?strength=`, `?spin=`, `?exposure=` and `?hand=`, and `?phone` shows the phone's page on a desktop.
 
 Under `bun dev` the phone's page has a **Record** button that sends one scan's camera frames to the dev server (`example/captures/`). A production build has neither the button nor the endpoint. `example/Dockerfile` builds the example into an nginx image.
 
@@ -119,11 +120,13 @@ bun run check
 
 ## Limits
 
-- **Measured on one phone.** An iPhone in Safari read the ball off a desktop monitor in about a second and a half. Other phones, screens and lighting have not been measured.
-- **The whole ball must be in the camera's picture, on a dark ground.**
+- **Measured on one phone.** An iPhone in Safari read the ball off a desktop monitor in about a second and a half. Its recordings of an LCD seen from the side, played back to the reader, take about a second on average and up to four. Other phones, screens and lighting have not been measured.
+- **The whole ball must be in the camera's picture, on a ground darker than the ball.**
 - **Ball and scanner must agree on `spin`.**
 - **A slower turn or a weaker code takes longer to read.**
-- **One exactly drawn frame can hold the code.** With no camera in between, a single frame of the default look is often enough for the reader. Through a real camera it is not.
+- **One exactly drawn frame holds the code.** Hidden means hidden from the eye. A program can read a single screenshot.
+- **White is the easiest to overexpose.** In a dark room it can come out blank in the camera. In simulation a mixed hue like the default blue takes at least four times the overexposure; a pure blue does no better than white.
+- **A window mirrored on the ball can still stop a read.** An evenly lit room does not, in simulation.
 - **It carries 8 bytes**: an id or a very short text, not a link.
 - **The id is not a secret.** Anyone who can see the ball can read it. The server must decide what an id is worth.
 

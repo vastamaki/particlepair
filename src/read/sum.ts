@@ -1,7 +1,7 @@
 import { ANGULAR, ANGULAR_FROM, WAVES_INNER, WAVES_OUTER } from "../code/layout";
 import type { Ball } from "./ball";
 import type { Gray } from "./picture";
-import { bitsOf, makeRings, type Rings, ringsOf, type WaveReading, wavesOf } from "./waves";
+import { bitsOf, evenOf, makeRings, type Rings, ringsOf, type WaveReading, wavesOf } from "./waves";
 
 // side of the flat picture, and how many rim radii it covers from the middle
 export const SUM_SIDE = 160;
@@ -79,6 +79,8 @@ export function flatten(level: Gray, ball: Ball, turn: number, out: Float32Array
   out.fill(0);
   COVER.fill(0);
   const { data, width } = level;
+  // a bit less so nothing lands on 0, that means outside the picture
+  const sky = ball.sky - 0.01;
   for (let y = y0; y <= y1; y++) {
     const dy = y + 0.5 - ball.y;
     for (let x = x0; x <= x1; x++) {
@@ -90,7 +92,7 @@ export function flatten(level: Gray, ball: Ball, turn: number, out: Float32Array
       if (i < 0 || j < 0 || i + 1 >= SUM_SIDE || j + 1 >= SUM_SIDE) continue;
       const ax = px - i;
       const ay = py - j;
-      const v = data[y * width + x] as number;
+      const v = (data[y * width + x] as number) - sky;
       const o = j * SUM_SIDE + i;
       const w00 = (1 - ax) * (1 - ay);
       const w10 = ax * (1 - ay);
@@ -164,6 +166,7 @@ export function rimOf(flat: Float32Array): Rim | null {
   const rims: number[] = [];
   const angles: number[] = [];
   for (let k = 0; k < SECTORS; k++) {
+    // NaN outside the picture, below 0 is just darker than the sky
     const light = (step: number) => {
       let sum = 0;
       let count = 0;
@@ -171,13 +174,13 @@ export function rimOf(flat: Float32Array): Rim | null {
         sum += PROFILE[k * STEPS + j] as number;
         count += COUNTED[k * STEPS + j] as number;
       }
-      return count > 8 ? sum / count : -1;
+      return count > 8 ? sum / count : Number.NaN;
     };
     let inner = 0;
     let inners = 0;
     for (let step = Math.floor((0.3 / REACH) * STEPS); step < (0.6 / REACH) * STEPS; step++) {
       const l = light(step);
-      if (l < 0) continue;
+      if (Number.isNaN(l)) continue;
       inner += l;
       inners++;
     }
@@ -188,7 +191,7 @@ export function rimOf(flat: Float32Array): Rim | null {
     for (let step = STEPS - 2; step >= (0.6 / REACH) * STEPS; step--) {
       const here = light(step);
       const next = light(step + 1);
-      if (here < 0 || next < 0) break;
+      if (Number.isNaN(here) || Number.isNaN(next)) break;
       if (here >= level && next < level) {
         rim = ((step + 0.5 + (here - level) / (here - next)) / STEPS) * REACH;
         break;
@@ -233,15 +236,34 @@ export function rimOf(flat: Float32Array): Rim | null {
   return { radius: v[0] as number, x: v[1] as number, y: v[2] as number };
 }
 
-function turned(flat: Float32Array, turn: number, out: Float32Array) {
+/** Shift of the disc's middle on a screen seen from the side, in rim radii, in the camera's frame */
+export interface Slant {
+  x: number;
+  y: number;
+}
+
+function turned(flat: Float32Array, turn: number, slant: Slant, out: Float32Array) {
   const c = Math.cos(turn);
   const s = Math.sin(turn);
   const mid = SUM_SIDE / 2 - 0.5;
+  const cell = SUM_SIDE / 2 / SUM_SPAN;
+  const { x: ex, y: ey } = slant;
+  const e2 = ex * ex + ey * ey;
+  const g = Math.sqrt(1 - e2);
+  const bend = e2 > 0 ? (1 - g) / e2 : 0;
   for (let j = 0; j < SUM_SIDE; j++) {
     const y = j - mid;
     for (let i = 0; i < SUM_SIDE; i++) {
       const x = i - mid;
-      out[j * SUM_SIDE + i] = at(flat, mid + c * x - s * y, mid + s * x + c * y);
+      const ux = c * x - s * y;
+      const uy = s * x + c * y;
+      const along = ux * ex + uy * ey;
+      const w = 1 + along / cell;
+      out[j * SUM_SIDE + i] = at(
+        flat,
+        mid + (ex * cell + g * ux + bend * along * ex) / w,
+        mid + (ey * cell + g * uy + bend * along * ey) / w,
+      );
     }
   }
 }
@@ -271,14 +293,15 @@ function ringWaves(picture: Float32Array, re: Float64Array, im: Float64Array) {
 }
 
 // finer than the wave rings, and wider in case the size is off
-const FINE_RINGS = 112;
+const FINE_RINGS = 56;
 const FINE_FROM = 0.26;
 const FINE_TO = 1.16;
 const FINE_AROUND = 96;
 const BANDS = 40;
-// size range searched, relative to what the ball's light said
-const SIZE_FROM = 0.84;
-const SIZE_TO = 1.08;
+// size range searched, relative to what the ball's light said, overexposed balls look up to a quarter bigger
+const SIZE_FROM = 0.76;
+const SIZE_STEP = 0.02;
+const SIZES = 16;
 
 // agreement needed to follow the turn outright, uncoded dust stays under 0.16
 const SURE = 0.22;
@@ -289,13 +312,19 @@ const ELSEWHERE = 0.3;
 // radians
 const NEAR = 0.048;
 
-export interface Settled {
-  // likeliest first
-  readings: WaveReading[];
+// fractional ring of each band in a ball of that size
+const ringOf = (size: number) => (band: number) =>
+  ((size * (WAVES_INNER + ((WAVES_OUTER - WAVES_INNER) * (band + 0.5)) / BANDS) - FINE_FROM) / (FINE_TO - FINE_FROM)) *
+    FINE_RINGS -
+  0.5;
+
+/** Best size at one slant */
+export interface Fit {
+  slant: Slant;
   even: number;
   size: number;
-  ex: number;
-  ey: number;
+  // other likely sizes
+  others: number[];
 }
 
 export class FrameSum {
@@ -309,13 +338,12 @@ export class FrameSum {
   score = 0;
   farScore = 0;
   turn = 0;
-  private size = 1;
-  private walks = 0;
-  private ex = 0;
-  private ey = 0;
+  // taken out of every frame before it's turned, the code turns but the slant doesn't
+  private slant: Slant = { x: 0, y: 0 };
+  // weighed mean turn of the frames in the sum
+  private mean = 0;
   private readonly grid = new Float32Array(FINE_RINGS * FINE_AROUND);
-  private rings = makeRings(FINE_RINGS);
-  private trial = makeRings(FINE_RINGS);
+  private readonly rings = makeRings(FINE_RINGS);
 
   // newest frames, kept out of the reference until lag has passed
   private readonly recent: { re: Float64Array; im: Float64Array }[] = [];
@@ -330,7 +358,8 @@ export class FrameSum {
     private readonly lag = 0,
   ) {}
 
-  clear() {
+  clear(slant: Slant = this.slant) {
+    this.slant = slant;
     this.picture.fill(0);
     this.weight = 0;
     this.astray = 0;
@@ -339,19 +368,18 @@ export class FrameSum {
     this.ore.fill(0);
     this.oim.fill(0);
     this.last = Number.NaN;
-    this.size = 1;
-    this.ex = 0;
-    this.ey = 0;
+    this.mean = 0;
   }
 
   // lined up against frames older than lag only, newer ones still share the same dust
   // and it would follow that instead of the code
-  add(flat: Float32Array, time: number) {
+  // worth is the frame's weight, 1 is a good one
+  add(flat: Float32Array, time: number, worth = 1) {
     const { frame, fre, fim, ore: re, oim: im } = this;
     const gone = time - this.last;
     if (gone > 0 && gone < 0.5) this.turn += this.spin * gone;
     this.last = time;
-    turned(flat, this.turn, frame);
+    turned(flat, this.turn, this.slant, frame);
     if (!this.spin) ringWaves(frame, fre, fim);
     let by = 0;
     let kept = 0;
@@ -422,7 +450,7 @@ export class FrameSum {
     if (Math.abs(by) > 0.012) {
       // too far off to patch, flatten again at the real turn
       this.turn -= by;
-      turned(flat, this.turn, frame);
+      turned(flat, this.turn, this.slant, frame);
       ringWaves(frame, fre, fim);
     } else if (by !== 0) {
       this.turn -= by;
@@ -440,8 +468,9 @@ export class FrameSum {
     }
     const keep = this.memory;
     const { picture } = this;
-    for (let k = 0; k < picture.length; k++) picture[k] = (picture[k] as number) * keep + (frame[k] as number);
-    this.weight = this.weight * keep + 1;
+    for (let k = 0; k < picture.length; k++) picture[k] = (picture[k] as number) * keep + worth * (frame[k] as number);
+    this.weight = this.weight * keep + worth;
+    this.mean += (worth / this.weight) * (this.turn - this.mean);
     if (this.spin) return;
     this.recent.push({ re: Float64Array.from(fre), im: Float64Array.from(fim) });
     const due = this.recent.length > this.lag ? this.recent.shift() : null;
@@ -520,8 +549,8 @@ export class FrameSum {
       const r = FINE_FROM + ((FINE_TO - FINE_FROM) * (i + 0.5)) / FINE_RINGS;
       for (let j = 0; j < FINE_AROUND; j++) {
         let sum = 0;
-        for (let t = -1; t <= 1; t++) {
-          const th = ((j + t / 3) / FINE_AROUND) * Math.PI * 2;
+        for (let t = -0.25; t < 0.5; t += 0.5) {
+          const th = ((j + t) / FINE_AROUND) * Math.PI * 2;
           const ux = r * Math.cos(th);
           const uy = r * Math.sin(th);
           const along = e2 > 0 ? (ux * ex + uy * ey) / e2 : 0;
@@ -540,91 +569,53 @@ export class FrameSum {
     ringsOf(grid, FINE_AROUND, out);
   }
 
-  private wavesAt(rings: Rings, size: number, fine = false) {
-    return wavesOf(
-      rings,
-      BANDS,
-      (band) =>
-        ((size * (WAVES_INNER + ((WAVES_OUTER - WAVES_INNER) * (band + 0.5)) / BANDS) - FINE_FROM) /
-          (FINE_TO - FINE_FROM)) *
-          FINE_RINGS -
-        0.5,
-      this.spin > 0 ? 1 : this.spin < 0 ? -1 : 0,
-      fine,
-    );
+  // rings at another slant than the sum was added at
+  private slanted(slant: Slant) {
+    const c = Math.cos(this.mean);
+    const s = Math.sin(this.mean);
+    const dx = slant.x - this.slant.x;
+    const dy = slant.y - this.slant.y;
+    // from the camera's frame to the sum's
+    this.ringsAt(c * dx + s * dy, c * dy - s * dx, this.rings);
   }
 
-  // size where the waves are most even
-  private bestSize(rings: Rings, from: number, to: number, others?: number[]) {
-    let best = this.wavesAt(rings, from);
-    let size = from;
-    const fits: number[] = [best.even];
-    for (let s = from + 0.01; s <= to + 1e-9; s += 0.01) {
-      const found = this.wavesAt(rings, s);
-      fits.push(found.even);
-      if (found.even > best.even) {
-        best = found;
-        size = s;
-      }
-    }
-    if (others) {
-      // other peaks, clear of the best
-      const tops: number[] = [];
-      for (let i = 0; i < fits.length; i++) {
-        const at = from + i * 0.01;
-        if (Math.abs(at - size) < 0.025) continue;
-        if ((fits[i] as number) >= (fits[i - 1] ?? -1) && (fits[i] as number) >= (fits[i + 1] ?? -1)) tops.push(i);
-      }
-      tops.sort((p, q) => (fits[q] as number) - (fits[p] as number));
-      for (const i of tops.slice(0, 2)) others.push(from + i * 0.01);
-    }
-    return { found: best, size };
+  private get hand(): 1 | -1 | 0 {
+    return this.spin > 0 ? 1 : this.spin < 0 ? -1 : 0;
   }
 
-  // size is searched fresh every time, walking from the last best gets stuck on early grain
-  read(search: boolean): Settled | null {
+  // size where the waves are most even, searched fresh every time, walking gets stuck on early grain
+  fit(slant: Slant): Fit | null {
     if (!(this.weight > 0)) return null;
-    this.ringsAt(this.ex, this.ey, this.rings);
-    const others: number[] = [];
-    let best = this.bestSize(this.rings, SIZE_FROM, SIZE_TO, others);
-    if (search) {
-      // six neighbours a read, wide and narrow steps alternating, this is the slow part
-      this.walks++;
-      for (const step of [this.walks % 2 ? 0.024 : 0.012]) {
-        for (let k = 0; k < 6; k++) {
-          const ex = this.ex + step * Math.cos((k * Math.PI) / 3);
-          const ey = this.ey + step * Math.sin((k * Math.PI) / 3);
-          if (ex * ex + ey * ey > 0.01) continue;
-          this.ringsAt(ex, ey, this.trial);
-          const there = this.bestSize(
-            this.trial,
-            Math.max(SIZE_FROM, best.size - 0.03),
-            Math.min(SIZE_TO, best.size + 0.03),
-          );
-          // only for a clear gain, or grain walks it around
-          if (there.found.even > best.found.even + 0.004) {
-            best = there;
-            this.ex = ex;
-            this.ey = ey;
-            const swap = this.rings;
-            this.rings = this.trial;
-            this.trial = swap;
-          }
-        }
-      }
-    }
-    this.size = best.size;
-    // compared coarsely, the winner is read fine
-    best = { size: best.size, found: this.wavesAt(this.rings, best.size, true) };
-    const readings: WaveReading[] = [];
-    // runner-up sizes too, in heavy grain the best fit is often wrong and the checksum sorts it out
-    const tries = [best.found, ...others.map((size) => this.wavesAt(this.rings, size, true))];
-    tries.forEach((found, n) => {
-      for (const turn of found.turns.slice(0, n ? 2 : found.turns.length)) {
-        const reading = bitsOf(found, turn);
-        if (reading) readings.push(reading);
-      }
+    this.slanted(slant);
+    const fits: number[] = [];
+    for (let k = 0; k <= SIZES; k++) fits.push(evenOf(this.rings, BANDS, ringOf(SIZE_FROM + k * SIZE_STEP), this.hand));
+    const even = Math.max(...fits);
+    const top = fits.indexOf(even);
+    const others = fits
+      .map((_, k) => k)
+      .filter(
+        (k) =>
+          Math.abs(k - top) > 1 &&
+          (fits[k] as number) >= (fits[k - 1] ?? -1) &&
+          (fits[k] as number) >= (fits[k + 1] ?? -1),
+      )
+      .sort((p, q) => (fits[q] as number) - (fits[p] as number))
+      .slice(0, 2)
+      .map((k) => SIZE_FROM + k * SIZE_STEP);
+    // parabola top between steps
+    const before = fits[top - 1];
+    const after = fits[top + 1];
+    const bend = before === undefined || after === undefined ? 0 : before - 2 * even + after;
+    const by = bend < 0 ? (0.5 * ((before as number) - (after as number))) / bend : 0;
+    return { slant, even, size: SIZE_FROM + (top + by) * SIZE_STEP, others };
+  }
+
+  // other sizes too, in heavy grain the best fit is often wrong and the checksum sorts it out
+  readings({ slant, size, others }: Fit): WaveReading[] {
+    this.slanted(slant);
+    return [size, ...others].flatMap((size, n) => {
+      const found = wavesOf(this.rings, BANDS, ringOf(size), this.hand);
+      return found.turns.slice(0, n ? 2 : found.turns.length).flatMap((turn) => bitsOf(found, turn) ?? []);
     });
-    return readings.length ? { readings, even: best.found.even, size: this.size, ex: this.ex, ey: this.ey } : null;
   }
 }

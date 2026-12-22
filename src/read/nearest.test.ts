@@ -36,7 +36,8 @@ test("grain alone is never near any id", () => {
   let near = 0;
   for (let run = 0; run < 3000; run++) {
     const soft = Float32Array.from({ length: CODE_BITS }, gauss);
-    if (nearestId(soft).wrong <= 16) near++;
+    const { wrong, like } = nearestId(soft);
+    if (wrong <= 16 || like >= 0.775) near++;
   }
   expect(near).toBe(0);
 });

@@ -22,10 +22,15 @@ const ROWS = Array.from({ length: ID_BITS }, (_, bit) => {
   return pack(frameBits(encodeFrame(id)), ZERO);
 });
 
+// index of the lowest set bit
+const lowest = (bits: number) => 31 - Math.clz32(bits & -bits);
+
 export interface Nearest {
   id: Uint8Array;
   // bits of the reading the id's word contradicts
   wrong: number;
+  // correlation with the id's word, 1 is a perfect match
+  like: number;
 }
 
 // positive means 1, size is how sure
@@ -41,7 +46,7 @@ export function nearestId(soft: ArrayLike<number>): Nearest {
   order.sort((a, b) => (sure[b] as number) - (sure[a] as number));
 
   // surest independent bits become pivots
-  const rows: Uint32Array[] = ROWS.map((row) => Uint32Array.from(row));
+  const rows: Uint32Array[] = ROWS.map((row) => row.slice());
   const pivots: number[] = [];
   for (let o = 0; o < CODE_BITS && pivots.length < ID_BITS; o++) {
     const at = order[o] as number;
@@ -77,16 +82,14 @@ export function nearestId(soft: ArrayLike<number>): Nearest {
     const is = ((word[i >> 5] as number) >>> (i & 31)) & 1;
     gain[i] = is === want[i] ? (sure[i] as number) : -(sure[i] as number);
   }
-  const members = rows.map((row) => {
-    const list: number[] = [];
-    for (let i = 0; i < CODE_BITS; i++) if (((row[i >> 5] as number) >>> (i & 31)) & 1) list.push(i);
-    return list;
-  });
-  const alone = members.map((list) => {
+  const alone = new Float64Array(rows.length);
+  for (let r = 0; r < rows.length; r++) {
+    const row = rows[r] as Uint32Array;
     let sum = 0;
-    for (const i of list) sum += gain[i] as number;
-    return sum;
-  });
+    for (let w = 0; w < WORDS; w++)
+      for (let left = row[w] as number; left; left &= left - 1) sum += gain[w * 32 + lowest(left)] as number;
+    alone[r] = sum;
+  }
   // flip none, one or two pivots, cheapest wins
   let best = 0;
   let bestA = -1;
@@ -99,12 +102,14 @@ export function nearestId(soft: ArrayLike<number>): Nearest {
     }
     // pairs only among the least sure
     if (a < pivots.length - DOUBTED) continue;
-    const list = members[a] as number[];
+    const mine = rows[a] as Uint32Array;
     for (let b = a + 1; b < pivots.length; b++) {
       // shared bits flip twice, so they cancel
       const row = rows[b] as Uint32Array;
       let both = 0;
-      for (const i of list) if (((row[i >> 5] as number) >>> (i & 31)) & 1) both += gain[i] as number;
+      for (let w = 0; w < WORDS; w++)
+        for (let left = (mine[w] as number) & (row[w] as number); left; left &= left - 1)
+          both += gain[w * 32 + lowest(left)] as number;
       const added = (alone[a] as number) + (alone[b] as number) - 2 * both;
       if (added < best) {
         best = added;
@@ -121,11 +126,15 @@ export function nearestId(soft: ArrayLike<number>): Nearest {
 
   const id = new Uint8Array(ID_BYTES);
   let wrong = 0;
+  let agree = 0;
+  let energy = 0;
   for (let i = 0; i < CODE_BITS; i++) {
     const is = ((word[i >> 5] as number) >>> (i & 31)) & 1;
     if (is !== want[i]) wrong++;
+    agree += is === want[i] ? (sure[i] as number) : -(sure[i] as number);
+    energy += (sure[i] as number) ** 2;
     if (i < ID_BITS && is !== ((ZERO[i] as number) > 0 ? 1 : 0))
       id[i >> 3] = (id[i >> 3] as number) | (0x80 >> (i & 7));
   }
-  return { id, wrong };
+  return { id, wrong, like: energy > 0 ? agree / Math.sqrt(CODE_BITS * energy) : 0 };
 }

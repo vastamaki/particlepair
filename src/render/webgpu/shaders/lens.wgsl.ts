@@ -1,3 +1,4 @@
+import { EVEN_FROM, EVEN_MOST, EVEN_REACH, EVEN_TO } from "../../even";
 import { WGSL as P } from "../../params";
 import COMMON from "./common.wgsl";
 import CORNERS from "./corners.wgsl";
@@ -7,6 +8,8 @@ export default /* wgsl */ `${COMMON}${CORNERS}
 @group(0) @binding(1) var sceneTex: texture_2d<f32>;
 @group(0) @binding(2) var bloomTex: texture_2d<f32>;
 @group(0) @binding(3) var smp: sampler;
+@group(0) @binding(4) var evenTex: texture_2d<f32>;
+@group(0) @binding(5) var ringTex: texture_2d<f32>;
 fn hash(p0: vec2f) -> f32 {
   var p = fract(p0 * vec2f(443.897, 441.423));
   p += dot(p, p.yx + 19.19);
@@ -15,6 +18,15 @@ fn hash(p0: vec2f) -> f32 {
 @fragment fn lens(@builtin(position) at: vec4f) -> @location(0) vec4f {
   let uv = at.xy / ${P.size};
   var light = textureSampleLevel(sceneTex, smp, uv, 0.0).rgb;
+  let q = (at.xy - ${P.centre}) / ${P.radius};
+  let part = ${P.even} * (1.0 - smoothstep(${EVEN_FROM}, ${EVEN_TO}, length(q) / ${P.breath}));
+  if (part > 0.0) {
+    let here = textureSampleLevel(evenTex, smp, 0.5 + 0.5 * q / ${EVEN_REACH}, 0.0);
+    let ring = textureSampleLevel(ringTex, smp, vec2f(length(q) / ${EVEN_REACH}, 0.5), 0.0);
+    let shown = max(1e-5, here.r + here.g + here.b);
+    let meant = here.a * (ring.r + ring.g + ring.b) / max(1e-5, ring.a);
+    light *= mix(1.0, clamp(meant / shown, ${1 / EVEN_MOST}, ${EVEN_MOST.toFixed(1)}), part);
+  }
   var b = textureSampleLevel(bloomTex, smp, uv, 0.0).rgb;
   b = mix(b, luma(b) * ${P.tint}, 0.3);
   light += b * ${P.bloom} * 0.5;

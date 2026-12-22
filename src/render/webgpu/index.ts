@@ -1,9 +1,11 @@
 /// <reference types="@webgpu/types" />
 
 import { type Backend, BLOOM_LEVELS, bloomSizes, cloudParams } from "../backend";
+import { EVEN_RINGS, EVEN_SIDE } from "../even";
 import { FIELD_SIZE } from "../field";
-import { PARAMS } from "../params";
+import { EVEN_AT, PARAMS } from "../params";
 import BLOOM from "./shaders/bloom.wgsl";
+import { BLUR, GATHER } from "./shaders/even.wgsl";
 import LENS from "./shaders/lens.wgsl";
 import SCENE from "./shaders/scene.wgsl";
 import SPLAT from "./shaders/splat.wgsl";
@@ -62,15 +64,24 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
     if (errors.length) throw new Error(`${name}: ${errors.map((m) => `${m.lineNum}: ${m.message}`).join("; ")}`);
     return module;
   };
-  const [splatModule, sceneModule, bloomModule, lensModule] = await Promise.all([
+  const [splatModule, sceneModule, bloomModule, lensModule, gatherModule, blurModule] = await Promise.all([
     compile("splat", SPLAT),
     compile("scene", SCENE),
     compile("bloom", BLOOM),
     compile("lens", LENS),
+    compile("gather", GATHER),
+    compile("blur", BLUR),
   ]);
   const light: GPUTextureFormat = "rgba16float";
   const strip: GPUPrimitiveState = { topology: "triangle-strip" };
-  const [splat, scene, down, up, lens] = await Promise.all([
+  const coarsely = (module: GPUShaderModule, entryPoint: string) =>
+    device.createRenderPipelineAsync({
+      layout: "auto",
+      vertex: { module, entryPoint: "corners" },
+      fragment: { module, entryPoint, targets: [{ format: light }] },
+      primitive: strip,
+    });
+  const [splat, scene, down, up, lens, gather, across, downward, ring] = await Promise.all([
     device.createComputePipelineAsync({ layout: "auto", compute: { module: splatModule, entryPoint: "splat" } }),
     device.createRenderPipelineAsync({
       layout: "auto",
@@ -108,6 +119,10 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
       fragment: { module: lensModule, entryPoint: "lens", targets: [{ format: shown }] },
       primitive: strip,
     }),
+    coarsely(gatherModule, "gather"),
+    coarsely(blurModule, "across"),
+    coarsely(blurModule, "downward"),
+    coarsely(blurModule, "ring"),
   ]);
 
   const params = device.createBuffer({ size: PARAMS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -129,6 +144,16 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
   const smoothed = device.createSampler({ magFilter: "linear", minFilter: "linear" });
   const halves = new Uint16Array(FIELD_SIZE * FIELD_SIZE * 2);
 
+  // fixed size, so kept on resize, see even.ts
+  const small = (w: number, h: number) =>
+    device.createTexture({
+      size: [w, h],
+      format: light,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+  const evens = [small(EVEN_SIDE, EVEN_SIDE), small(EVEN_SIDE, EVEN_SIDE), small(EVEN_RINGS, 1)] as const;
+  const [coarse, half, rings] = [evens[0].createView(), evens[1].createView(), evens[2].createView()];
+
   let sparkBuffer: GPUBuffer | null = null;
   let grid: GPUBuffer | null = null;
   let sceneTexture: GPUTexture | null = null;
@@ -142,6 +167,10 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
     down: GPUBindGroup[];
     up: GPUBindGroup[];
     lens: GPUBindGroup;
+    gather: GPUBindGroup;
+    across: GPUBindGroup;
+    downward: GPUBindGroup;
+    ring: GPUBindGroup;
     views: GPUTextureView[];
     sceneView: GPUTextureView;
   } | null = null;
@@ -193,8 +222,30 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
           { binding: 1, resource: sceneView },
           { binding: 2, resource: views[0]! },
           { binding: 3, resource: smoothed },
+          { binding: 4, resource: coarse },
+          { binding: 5, resource: rings },
         ],
       }),
+      gather: device.createBindGroup({
+        layout: gather.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: params } },
+          { binding: 1, resource: sceneView },
+          { binding: 2, resource: smoothed },
+          { binding: 3, resource: fieldView },
+          { binding: 4, resource: tiled },
+        ],
+      }),
+      // no sampler, these two only load
+      across: device.createBindGroup({
+        layout: across.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: coarse }],
+      }),
+      downward: device.createBindGroup({
+        layout: downward.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: half }],
+      }),
+      ring: sampled(ring, coarse),
     };
   };
 
@@ -277,6 +328,12 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
         pass.end();
       };
       fill(g.sceneView, scene, g.scene);
+      if (values[EVEN_AT]! > 0) {
+        fill(coarse, gather, g.gather);
+        fill(half, across, g.across);
+        fill(coarse, downward, g.downward);
+        fill(rings, ring, g.ring);
+      }
       for (let i = 0; i < BLOOM_LEVELS; i++) fill(g.views[i]!, down, g.down[i]!);
       for (let i = BLOOM_LEVELS - 2; i >= 0; i--) fill(g.views[i]!, up, g.up[i]!, "load");
       fill(context.getCurrentTexture().createView(), lens, g.lens);
@@ -289,6 +346,7 @@ export async function createWebGPU(canvas: HTMLCanvasElement | OffscreenCanvas):
       sceneTexture?.destroy();
       for (const level of levels) level.destroy();
       fieldTexture.destroy();
+      for (const texture of evens) texture.destroy();
       context.unconfigure();
       device.destroy();
     },

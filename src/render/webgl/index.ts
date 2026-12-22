@@ -1,9 +1,11 @@
 import { type Backend, BLOOM_LEVELS, bloomSizes, cloudParams } from "../backend";
+import { EVEN_RINGS, EVEN_SIDE } from "../even";
 import { FIELD_SIZE } from "../field";
-import { RADIUS_AT } from "../params";
+import { EVEN_AT, RADIUS_AT } from "../params";
 import { FLOATS } from "../sparks";
 import DOWN_FS from "./shaders/bloom-down.frag.glsl";
 import UP_FS from "./shaders/bloom-up.frag.glsl";
+import { BLUR_FS, GATHER_FS, RING_FS } from "./shaders/even.frag.glsl";
 import LENS_FS from "./shaders/lens.frag.glsl";
 import QUAD_VS from "./shaders/quad.vert.glsl";
 import SKY_FS from "./shaders/sky.frag.glsl";
@@ -64,6 +66,9 @@ export function createWebGL(canvas: HTMLCanvasElement | OffscreenCanvas): Backen
   const sky = build(QUAD_VS, SKY_FS);
   const down = build(QUAD_VS, DOWN_FS);
   const up = build(QUAD_VS, UP_FS);
+  const gather = build(QUAD_VS, GATHER_FS);
+  const blur = build(QUAD_VS, BLUR_FS);
+  const ring = build(QUAD_VS, RING_FS);
   const lens = build(QUAD_VS, LENS_FS);
 
   const quad = gl.createVertexArray();
@@ -112,6 +117,12 @@ export function createWebGL(canvas: HTMLCanvasElement | OffscreenCanvas): Backen
   };
   const scene = target();
   const levels = Array.from({ length: BLOOM_LEVELS }, target);
+  const coarse = target();
+  const half = target();
+  const rings = target();
+  size(coarse, EVEN_SIDE, EVEN_SIDE);
+  size(half, EVEN_SIDE, EVEN_SIDE);
+  size(rings, EVEN_RINGS, 1);
   const most = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE)[1] as number;
 
   let lost = false;
@@ -177,8 +188,31 @@ export function createWebGL(canvas: HTMLCanvasElement | OffscreenCanvas): Backen
       }
       gl.disable(gl.BLEND);
 
-      // bloom: down the levels, then back up
       gl.bindVertexArray(quad);
+      // drawn against meant light, see even.ts
+      const into = (to: Target, from: Target) => {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, to.framebuffer);
+        gl.viewport(0, 0, to.width, to.height);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, from.texture);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      };
+      if (params[EVEN_AT]! > 0) {
+        common(gather, params);
+        gl.uniform1i(gather.at("uScene"), 0);
+        into(coarse, scene);
+        gl.useProgram(blur.program);
+        gl.uniform1i(blur.at("uSrc"), 0);
+        gl.uniform2i(blur.at("uAlong"), 1, 0);
+        into(half, coarse);
+        gl.uniform2i(blur.at("uAlong"), 0, 1);
+        into(coarse, half);
+        gl.useProgram(ring.program);
+        gl.uniform1i(ring.at("uSrc"), 0);
+        into(rings, coarse);
+      }
+
+      // bloom: down the levels, then back up
       gl.activeTexture(gl.TEXTURE0);
       gl.useProgram(down.program);
       gl.uniform1i(down.at("uSrc"), 0);
@@ -215,6 +249,12 @@ export function createWebGL(canvas: HTMLCanvasElement | OffscreenCanvas): Backen
       gl.bindTexture(gl.TEXTURE_2D, scene.texture);
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, levels[0]!.texture);
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, coarse.texture);
+      gl.activeTexture(gl.TEXTURE4);
+      gl.bindTexture(gl.TEXTURE_2D, rings.texture);
+      gl.uniform1i(lens.at("uEven"), 3);
+      gl.uniform1i(lens.at("uRing"), 4);
       gl.uniform1i(lens.at("uScene"), 0);
       gl.uniform1i(lens.at("uBloom"), 2);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

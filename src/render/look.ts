@@ -11,6 +11,8 @@ export interface Cloud {
 export interface Look {
   /** Wave swing, as a share of the local light */
   depth: number;
+  /** Share of the dust's random clumps taken out, they drown the code */
+  even: number;
   /** The two spark clouds */
   clouds: readonly [Cloud, Cloud];
   /** Share of sparks alight at once, and seconds per cycle of a spark */
@@ -43,7 +45,8 @@ const DUST: readonly [Cloud, Cloud] = [
 export const LOOKS = {
   /** Three-colour dust that drifts and fades */
   nebula: {
-    depth: 0.12,
+    depth: 0.085,
+    even: 1,
     clouds: DUST,
     lit: 0.5,
     life: 5,
@@ -62,7 +65,8 @@ export const LOOKS = {
   },
   /** Same dust, one hue */
   dust: {
-    depth: 0.12,
+    depth: 0.085,
+    even: 1,
     clouds: DUST,
     lit: 0.5,
     life: 5,
@@ -77,7 +81,8 @@ export const LOOKS = {
   },
   /** A million sparks, all alight */
   glow: {
-    depth: 0.05,
+    depth: 0.03,
+    even: 1,
     clouds: FINE,
     lit: 1,
     life: 1,
