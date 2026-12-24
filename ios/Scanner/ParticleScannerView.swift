@@ -6,10 +6,21 @@ final class ParticleScannerView: ExpoView {
   let onLive = EventDispatcher()
   let onStatus = EventDispatcher()
   let onFound = EventDispatcher()
+  let onExposure = EventDispatcher()
   let onFailure = EventDispatcher()
 
   var active = false {
     didSet { if active != oldValue { update() } }
+  }
+  var spin = WaveLayout.spin {
+    didSet {
+      guard spin != oldValue else { return }
+      camera.setSpin(spin)
+      if reading { camera.read() }
+    }
+  }
+  var exposure: Double? {
+    didSet { if exposure != oldValue { camera.setExposure(exposure) } }
   }
 
   private static let statusInterval: CFTimeInterval = 0.1
@@ -31,8 +42,9 @@ final class ParticleScannerView: ExpoView {
     previewLayer.session = camera.session
     camera.onLive = { [weak self] in self?.onLive() }
     camera.onReport = { [weak self] in self?.handle($0) }
+    camera.onExposure = { [weak self] in self?.handle($0) }
     camera.onFailure = { [weak self] reason in
-      guard let self, self.reading else { return }
+      guard let self, self.window != nil else { return }
       self.onFailure(["reason": reason])
     }
   }
@@ -58,7 +70,20 @@ final class ParticleScannerView: ExpoView {
         camera.pause()
       }
     }
-    if window == nil { camera.stop() }
+    if window == nil {
+      camera.stop()
+    } else if !wanted {
+      camera.start()
+    }
+  }
+
+  private func handle(_ report: ExposureReport) {
+    var answer: [String: Any] = [
+      "minimum": report.range.lowerBound, "maximum": report.range.upperBound,
+    ]
+    if let set = report.set { answer["set"] = set }
+    if let error = report.error { answer["error"] = error }
+    onExposure(answer)
   }
 
   private func handle(_ report: ScanReport) {
@@ -67,7 +92,7 @@ final class ParticleScannerView: ExpoView {
     let progress: Double
     switch report.status {
     case .found(let identifier):
-      onFound(["identifier": PairCode.base64URL(identifier)])
+      onFound(["identifier": PairCode.base64URL(identifier), "frames": report.frames])
       return
     case .searching:
       state = "searching"

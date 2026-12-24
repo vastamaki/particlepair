@@ -8,6 +8,11 @@ enum BallRendererError: Error {
   case unavailable
 }
 
+struct SparkSet {
+  let sparks: MTLBuffer
+  let clouds: [SparkCloud]
+}
+
 final class BallRenderer {
   static let meltDuration = 0.6
 
@@ -26,8 +31,7 @@ final class BallRenderer {
   private let shrink: MTLRenderPipelineState
   private let grow: MTLRenderPipelineState
   private let lens: MTLRenderPipelineState
-  private let sparks: MTLBuffer
-  private let clouds: [SparkCloud]
+  private var sparkSet: SparkSet
   private let coarse: MTLTexture
   private let half: MTLTexture
   private let rings: MTLTexture
@@ -38,7 +42,7 @@ final class BallRenderer {
   private var shown: [Float]
   private var meltStart = -Double.infinity
 
-  init(device: MTLDevice, outputFormat: MTLPixelFormat, identifier: [UInt8]?) throws {
+  init(device: MTLDevice, outputFormat: MTLPixelFormat, look: BallLook, quality: Double) throws {
     guard let queue = device.makeCommandQueue() else { throw BallRendererError.unavailable }
     let library = try device.makeLibrary(source: BallShaders.source, options: nil)
     func pipeline(
@@ -70,26 +74,43 @@ final class BallRenderer {
     grow = try pipeline("quadVertex", "growFragment", additive: true)
     lens = try pipeline("quadVertex", "lensFragment", format: outputFormat)
 
-    let built = SparkCloud.build()
-    guard
-      let sparks = device.makeBuffer(
-        bytes: built.sparks, length: built.sparks.count * MemoryLayout<Float>.stride,
-        options: .storageModeShared)
-    else { throw BallRendererError.unavailable }
     self.device = device
     self.queue = queue
-    self.sparks = sparks
-    clouds = built.clouds
+    sparkSet = try Self.sparks(device, look, quality: quality)
     coarse = try Self.target(device, Self.evenSide, Self.evenSide)
     half = try Self.target(device, Self.evenSide, Self.evenSide)
     rings = try Self.target(device, Self.evenRings, 1)
-    let field = CodeField.bake(identifier)
+    let field = CodeField.bake(nil, depth: look.depth)
     from = field
     shown = field
     self.field = try Self.fieldTexture(device, from: field, to: field)
   }
 
-  func show(field next: [Float], at time: Double) throws {
+  // slow with many sparks, so call it off the main thread
+  static func sparks(_ device: MTLDevice, _ look: BallLook, quality: Double) throws -> SparkSet {
+    let count = look.clouds.reduce(0) { $0 + SparkCloud.count($1, quality: quality) }
+    let floats = count * SparkCloud.floatsPerSpark
+    guard
+      let buffer = device.makeBuffer(
+        length: floats * MemoryLayout<Float>.stride, options: .storageModeShared)
+    else { throw BallRendererError.unavailable }
+    let clouds = SparkCloud.build(
+      look.clouds, quality: quality,
+      into: buffer.contents().bindMemory(to: Float.self, capacity: floats))
+    return SparkSet(sparks: buffer, clouds: clouds)
+  }
+
+  func show(sparks next: SparkSet) {
+    sparkSet = next
+  }
+
+  func show(field next: [Float]) throws {
+    field = try Self.fieldTexture(device, from: next, to: next)
+    from = next
+    shown = next
+  }
+
+  func melt(into next: [Float], at time: Double) throws {
     let melt = transition(at: time)
     let starting =
       melt < 1 ? zip(from, shown).map { $0 + ($1 - $0) * Float(melt) } : shown
@@ -100,7 +121,8 @@ final class BallRenderer {
   }
 
   func draw(
-    into layerDrawable: CAMetalDrawable, time: Double, colors: [SIMD3<Float>], calm: Bool
+    into layerDrawable: CAMetalDrawable, time: Double, look: BallLook, tints: [BallLook.Tint],
+    spin: Double, calm: Bool, finished: @escaping () -> Void
   ) throws {
     let output = layerDrawable.texture
     try resize(width: output.width, height: output.height)
@@ -109,7 +131,7 @@ final class BallRenderer {
     }
     var uniforms = BallUniforms(
       size: SIMD2(Float(output.width), Float(output.height)), time: time,
-      transition: transition(at: time), colors: colors, calm: calm)
+      transition: transition(at: time), look: look, tints: tints, spin: spin, calm: calm)
     let uniformLength = MemoryLayout<BallUniforms>.stride
 
     func pass(
@@ -135,10 +157,10 @@ final class BallRenderer {
       encoder.setFragmentBytes(&uniforms, length: uniformLength, index: 0)
       quad(encoder)
       encoder.setRenderPipelineState(spark)
-      encoder.setVertexBuffer(sparks, offset: 0, index: 0)
+      encoder.setVertexBuffer(sparkSet.sparks, offset: 0, index: 0)
       encoder.setVertexBytes(&uniforms, length: uniformLength, index: 1)
       encoder.setVertexTexture(field, index: 0)
-      for cloud in clouds {
+      for cloud in sparkSet.clouds {
         var values = cloud.uniforms
         encoder.setVertexBytes(&values, length: MemoryLayout<SIMD4<Float>>.stride, index: 2)
         encoder.drawPrimitives(type: .point, vertexStart: cloud.first, vertexCount: cloud.count)
@@ -200,6 +222,7 @@ final class BallRenderer {
       encoder.setFragmentTexture(rings, index: 3)
       quad(encoder)
     }
+    commands.addCompletedHandler { _ in finished() }
     commands.present(layerDrawable)
     commands.commit()
   }

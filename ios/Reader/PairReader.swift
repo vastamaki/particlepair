@@ -66,7 +66,7 @@ final class PairReader {
   private var heldFrames = 0
   private var kept: [(flat: Storage<Float>, time: Double, worth: Double)] = []
   private var laidSlant = 0
-  private var frames = 0
+  private(set) var frames = 0
   private var framesWithoutBall = 0
   private var previous: FoundBall?
   private var status = ScanStatus.searching
@@ -75,8 +75,7 @@ final class PairReader {
     previous.map { ($0.ball.a + $0.ball.d) / 2 * Double($0.scale) }
   }
 
-  init() {
-    let spin = WaveLayout.spin
+  init(spin: Double = WaveLayout.spin) {
     let waves = WaveReader()
     let lag = Self.referenceLag
     sums = [

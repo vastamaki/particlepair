@@ -89,7 +89,9 @@ There are also `maxPixels` and the callbacks `onBackend`, `onQuality`, `onFallba
 
 ### On iOS
 
-The native ball takes `id`, `text`, `look` (`"nebula"` or `"dust"`), `color`, `paused` and `onError` from above, and:
+`backend`, `onBackend`, `onFallback`, `onFrame` and `className` are for the web only: on iOS there is one way of drawing, no canvas to hand over and no CSS. The rest works the same on both.
+
+The native ball's `style` is React Native's, and its `color` is any colour React Native reads. Its `handle` has no `canvas`, `backend` or `destroy`. More than 60 `fps` needs `CADisableMinimumFrameDurationOnPhone` in the `Info.plist`. It also takes:
 
 | Prop      |                                                                |
 | --------- | -------------------------------------------------------------- |
@@ -97,7 +99,9 @@ The native ball takes `id`, `text`, `look` (`"nebula"` or `"dust"`), `color`, `p
 | `calm`    | Slower and stiller. Give it the phone's reduce motion setting. |
 | `onReady` | Once the ball can be drawn, a good time to fade it in.         |
 
-The native scanner takes `onFound`, `onStatus`, `onCamera`, `paused` and `children`. While it reads, `onStatus` also gives the ball's `size` as a share of the picture, for a hint to come closer or move back. Hold the phone 20 to 30 cm away: an iPhone's main camera can't focus much closer than that.
+The native scanner's `onStatus` comes at most ten times a second, and while it reads it also gives the ball's `size` as a share of the picture, for a hint to come closer or move back. `exposure` can be any part of a stop, so the `step` that `onExposure` tells is 0.
+
+Hold the phone 20 to 30 cm away: an iPhone's main camera can't focus much closer than that.
 
 ## Looks
 
@@ -141,12 +145,12 @@ bun run typecheck
 bun run check
 ```
 
-On a Mac with Xcode the tests also build the iOS reader and check that it answers the same as the one in TypeScript, on the same frame. Change the two together.
+On a Mac with Xcode the tests also build the iOS reader and check that it answers the same as the one in TypeScript, on the same frame, and that the ball is drawn from the same numbers. Change the two together.
 
 ## Limits
 
 - **Measured on one phone.** An iPhone in Safari read the ball off a desktop monitor in about a second and a half. Its recordings of an LCD seen from the side, played back to the reader, take about a second on average and up to four. Other phones, screens and lighting have not been measured.
-- **The iOS version was tried on one iPhone**, which read the ball off another screen. It draws no `glow` look and always turns at the default `spin`.
+- **The iOS version was tried on one iPhone**, which read the ball off another screen. How many sparks an older one can draw in time has not been measured.
 - **The whole ball must be in the camera's picture, on a ground darker than the ball.**
 - **Ball and scanner must agree on `spin`.**
 - **A slower turn or a weaker code takes longer to read.**

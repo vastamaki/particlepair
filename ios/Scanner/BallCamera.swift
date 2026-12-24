@@ -4,7 +4,14 @@ import Foundation
 struct ScanReport {
   let status: ScanStatus
   let ballSize: Double?
+  let frames: Int
   let milliseconds: Double
+}
+
+struct ExposureReport {
+  let range: ClosedRange<Double>
+  let set: Double?
+  let error: String?
 }
 
 enum BallCameraError: String, Error {
@@ -21,14 +28,17 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   let session = AVCaptureSession()
   var onLive: (() -> Void)?
   var onReport: ((ScanReport) -> Void)?
+  var onExposure: ((ExposureReport) -> Void)?
   var onFailure: ((String) -> Void)?
 
   private let sessionQueue = DispatchQueue(label: "particle-pair.camera", qos: .userInitiated)
   private let readerQueue = DispatchQueue(label: "particle-pair.reader", qos: .userInitiated)
-  private let reader = PairReader()
+  private var reader = PairReader()
   private var reading = false
-  private var configured = false
+  private var camera: AVCaptureDevice?
   private var wanted = false
+  private var exposure: Double?
+  private var exposureRequest = 0
 
   override init() {
     super.init()
@@ -49,17 +59,32 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     start()
   }
 
+  // forgets what was read so far
+  func setSpin(_ spin: Double) {
+    readerQueue.async { self.reader = PairReader(spin: spin) }
+  }
+
+  func setExposure(_ stops: Double?) {
+    sessionQueue.async {
+      self.exposure = stops
+      if self.session.isRunning { self.expose() }
+    }
+  }
+
   func pause() {
     readerQueue.async { self.reading = false }
   }
 
-  private func start() {
+  func start() {
     sessionQueue.async {
       self.wanted = true
       do {
         try self.configure()
-        if !self.session.isRunning { self.session.startRunning() }
-        if self.session.isRunning { DispatchQueue.main.async { self.onLive?() } }
+        if self.session.isRunning { return }
+        self.session.startRunning()
+        guard self.session.isRunning else { return }
+        DispatchQueue.main.async { self.onLive?() }
+        self.expose()
       } catch {
         self.report(failure: (error as? BallCameraError ?? .setupFailed).rawValue)
       }
@@ -75,7 +100,7 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
 
   private func configure() throws {
-    if configured { return }
+    if camera != nil { return }
     guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
       throw BallCameraError.notAuthorized
     }
@@ -90,8 +115,8 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     output.setSampleBufferDelegate(self, queue: readerQueue)
 
     try connect(input, output)
-    configured = true
     prepare(camera)
+    self.camera = camera
   }
 
   private func connect(_ input: AVCaptureDeviceInput, _ output: AVCaptureVideoDataOutput) throws {
@@ -119,6 +144,32 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     if camera.isExposureModeSupported(.continuousAutoExposure) {
       camera.exposureMode = .continuousAutoExposure
     }
+    // the camera keeps what an earlier scanner asked for
+    if camera.exposureTargetBias != 0 { camera.setExposureTargetBias(0) }
+  }
+
+  private func expose() {
+    exposureRequest += 1
+    guard let camera, let exposure else { return }
+    let request = exposureRequest
+    let range = Double(camera.minExposureTargetBias)...Double(camera.maxExposureTargetBias)
+    let stops = min(range.upperBound, max(range.lowerBound, exposure))
+    do {
+      try camera.lockForConfiguration()
+      defer { camera.unlockForConfiguration() }
+      camera.setExposureTargetBias(Float(stops)) { _ in
+        self.sessionQueue.async {
+          guard request == self.exposureRequest else { return }
+          self.report(ExposureReport(range: range, set: stops, error: nil))
+        }
+      }
+    } catch {
+      report(ExposureReport(range: range, set: nil, error: error.localizedDescription))
+    }
+  }
+
+  private func report(_ exposure: ExposureReport) {
+    DispatchQueue.main.async { self.onExposure?(exposure) }
   }
 
   @objc private func sessionFailed(_ notification: Notification) {
@@ -151,7 +202,7 @@ final class BallCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     if case .found = status { reading = false }
     let report = ScanReport(
       status: status, ballSize: reader.ballRadius.map { 2 * $0 / Double(image.width) },
-      milliseconds: spent)
+      frames: reader.frames, milliseconds: spent)
     DispatchQueue.main.async { self.onReport?(report) }
   }
 

@@ -1,4 +1,4 @@
-// port of src/render/ball.ts, field.ts and sparks.ts, with the nebula look
+// port of src/render/ball.ts, field.ts, params.ts and sparks.ts
 
 import Foundation
 
@@ -16,25 +16,31 @@ struct BallUniforms {
   var third = SIMD4<Float>()
 
   init(
-    size: SIMD2<Float>, time: Double, transition: Double, colors: [SIMD3<Float>], calm: Bool
+    size: SIMD2<Float>, time: Double, transition: Double, look: BallLook, tints: [BallLook.Tint],
+    spin: Double, calm: Bool
   ) {
-    let spin = WaveLayout.spin * time
+    let spin = spin * time
     let breath = calm ? 1 : 1 + 0.028 * sin(time * 2 * .pi / 7.5)
-    let shares: [Float] = [0.42, 0.31, 0.27]
     var mean = SIMD3<Float>()
-    for (color, share) in zip(colors, shares) { mean += color * share }
+    for tint in tints { mean += tint.color * tint.share }
     mean /= max(mean.max(), 1e-4)
     frame = SIMD4(size.x, size.y, size.min() * 0.4, Float(time))
     code = SIMD4(Float(transition), Float(cos(spin)), Float(sin(spin)), Float(breath))
     shape = SIMD4(4.2, calm ? 0.3 : 1, calm ? 0.6 : 3, calm ? 0 : 0.1)
-    spark = SIMD4(0.5, 0.2, calm ? 0.15 : 0.5, calm ? 2 : 5)
-    glint = SIMD4(0.96, 0.22 / 0.04, 0.78 / 0.96, 0)
-    look = SIMD4(0.5, 0.1, 0.4, 0.003)
+    spark = SIMD4(
+      Float(look.lit), Float(1 / look.life), Float(look.glitter * (calm ? 0.3 : 1)),
+      Float(look.flash * (calm ? 0.4 : 1)))
+    glint = SIMD4(
+      Float(1 - look.glintSparks), Float(look.glintLight / look.glintSparks),
+      Float((1 - look.glintLight) / (1 - look.glintSparks)), 0)
+    self.look = SIMD4(Float(look.exposure), Float(look.bloom), 0.4, 0.003)
     glow = SIMD4(mean, 0.2)
     backdrop = SIMD4(0.0006, 0.0007, 0.0012, 1)
-    first = SIMD4(colors[0], shares[0])
-    second = SIMD4(colors[1], shares[0] + shares[1])
-    third = SIMD4(colors[2], 1)
+    let rest = tints.dropFirst()
+    let next = rest.first ?? tints[0]
+    first = SIMD4(tints[0].color, tints[0].share)
+    second = SIMD4(next.color, tints[0].share + next.share)
+    third = SIMD4((rest.dropFirst().first ?? next).color, 1)
   }
 }
 
@@ -78,10 +84,9 @@ enum BallLight {
 
 enum CodeField {
   static let size = 256
-  private static let depth = 0.085
   private static let codeRadius = 0.66
 
-  static func bake(_ identifier: [UInt8]?, strength: Double = 1) -> [Float] {
+  static func bake(_ identifier: [UInt8]?, depth: Double) -> [Float] {
     let signs = identifier.map(PairCode.signs)
     let waves = WaveLayout.waves
     let pilot = WaveLayout.pilotAmplitude
@@ -123,7 +128,7 @@ enum CodeField {
         }
         let shown = min(1, radius / 0.1)
         let edge = min(radius, 1.2)
-        let light = (0.74 - 0.3 * edge * edge) * max(0, 1 + depth * strength * shown * wave)
+        let light = (0.74 - 0.3 * edge * edge) * max(0, 1 + depth * shown * wave)
         let disc = light * level / max(0.02, BallLight.value(at: min(0.97, radius * codeRadius)))
         output[y * size + x] = Float(halo + (disc - halo) * inside)
       }
@@ -144,10 +149,14 @@ struct SparkCloud {
   let count: Int
   let uniforms: SIMD4<Float>
 
-  static func build() -> (sparks: [Float], clouds: [SparkCloud]) {
-    let shapes: [(count: Int, size: Double, share: Double)] = [
-      (110_000, 0.24, 0.62), (90_000, 0.15, 0.38),
-    ]
+  static func count(_ cloud: BallLook.Cloud, quality: Double) -> Int {
+    max(1000, Int((Double(cloud.count) * quality).rounded()))
+  }
+
+  // sparks needs room for the count of every cloud
+  static func build(
+    _ shapes: [BallLook.Cloud], quality: Double, into sparks: UnsafeMutablePointer<Float>
+  ) -> [SparkCloud] {
     var state: UInt32 = 11
     func random() -> Double {
       state &+= 0x6d2b_79f5
@@ -155,14 +164,13 @@ struct SparkCloud {
       value = (value &+ (value ^ (value >> 7)) &* (61 | value)) ^ value
       return Double(value ^ (value >> 14)) / 4_294_967_296
     }
-    var sparks: [Float] = []
-    sparks.reserveCapacity(shapes.reduce(0) { $0 + $1.count } * floatsPerSpark)
-    var clouds: [SparkCloud] = []
     let totalLight = 30000.0 * 4 / 2.45
-    for shape in shapes {
-      let first = sparks.count / floatsPerSpark
+    var at = 0
+    return shapes.map { shape in
+      let first = at
+      let total = count(shape, quality: quality)
       var members = [[(Double, Double)]](repeating: [], count: shells)
-      for _ in 0..<shape.count {
+      for _ in 0..<total {
         let weight = random()
         let spread = random()
         let radius = cbrt(weight) * (0.4 + 0.58 * spread)
@@ -177,24 +185,26 @@ struct SparkCloud {
           let inRow = Int(through - (Double(row * count) / Double(rows)).rounded())
           let offset = random()
           for index in 0..<inRow {
-            let height = min(0.999999, (Double(row) + random()) / Double(rows))
-            let longitude = ((Double(index) + random()) / Double(inRow) + offset)
-              .truncatingRemainder(dividingBy: 1)
-            let size = random()
-            let (weight, spread) = shell[placed]
+            let spark = sparks + at * floatsPerSpark
+            spark[0] = Float(min(0.999999, (Double(row) + random()) / Double(rows)))
+            spark[1] = Float(
+              ((Double(index) + random()) / Double(inRow) + offset)
+                .truncatingRemainder(dividingBy: 1))
+            spark[2] = Float(random())
+            spark[3] = Float(shell[placed].0)
+            spark[4] = Float(shell[placed].1)
+            spark[5] = Float(random())
+            spark[6] = Float(random())
+            spark[7] = Float(random())
             placed += 1
-            for value in [height, longitude, size, weight, spread, random(), random(), random()] {
-              sparks.append(Float(value))
-            }
+            at += 1
           }
         }
       }
-      let light = shape.share * totalLight / (Double(shape.count) * shape.size * shape.size)
-      clouds.append(
-        SparkCloud(
-          first: first, count: shape.count,
-          uniforms: SIMD4(Float(shape.size), Float(light), Float(shells), 0)))
+      let light = shape.share * totalLight / (Double(total) * shape.size * shape.size)
+      return SparkCloud(
+        first: first, count: total,
+        uniforms: SIMD4(Float(shape.size), Float(light), Float(shells), 0))
     }
-    return (sparks, clouds)
   }
 }

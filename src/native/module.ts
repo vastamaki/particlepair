@@ -1,6 +1,6 @@
 import { requireNativeView, requireOptionalNativeModule } from "expo";
 import type { ComponentType } from "react";
-import type { ViewProps } from "react-native";
+import type { ProcessedColorValue, ViewProps } from "react-native";
 
 export type CameraAccess = "granted" | "undetermined" | "denied";
 
@@ -15,20 +15,32 @@ interface NativeEvent<T> {
 
 export interface NativeBallProps extends ViewProps {
   identifier?: string | null;
-  colors?: string[];
+  look?: string;
+  strength?: number;
+  colors?: ProcessedColorValue[];
+  spin?: number;
+  quality?: number;
+  framesPerSecond?: number;
+  maximumPixels?: number;
   calm?: boolean;
   paused?: boolean;
+  tellsPace?: boolean;
   onReady?: () => void;
+  onQuality?: (event: NativeEvent<{ quality: number }>) => void;
+  onPace?: (event: NativeEvent<{ fps: number }>) => void;
   onFailure?: (event: NativeEvent<{ reason: string }>) => void;
 }
 
 export interface NativeScannerProps extends ViewProps {
   active?: boolean;
+  spin?: number;
+  exposure?: number;
   onLive?: () => void;
   onStatus?: (
     event: NativeEvent<{ state: "searching" | "reading"; progress: number; ballSize: number; milliseconds: number }>,
   ) => void;
-  onFound?: (event: NativeEvent<{ identifier: string }>) => void;
+  onFound?: (event: NativeEvent<{ identifier: string; frames: number }>) => void;
+  onExposure?: (event: NativeEvent<{ minimum: number; maximum: number; set?: number; error?: string }>) => void;
   onFailure?: (event: NativeEvent<{ reason: string }>) => void;
 }
 

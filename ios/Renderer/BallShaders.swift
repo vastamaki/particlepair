@@ -88,18 +88,21 @@ enum BallShaders {
       float4 place = sparks[id].position;
       float4 variation = sparks[id].variation;
       float time = u.frame.w;
-      float beat = time * u.spark.y * (0.75 + 0.5 * variation.z) + variation.w * 37.0;
-      float cycle = floor(beat);
-      float phase = (beat - cycle) / u.spark.x;
-      if (phase >= 1.0) {
-        out.position = float4(2.0, 2.0, 0.0, 1.0);
-        out.size = 0.0;
-        out.color = float3(0.0, 0.0, 0.0);
-        return out;
+      float life = 1.0;
+      if (u.spark.x < 0.999) {
+        float beat = time * u.spark.y * (0.75 + 0.5 * variation.z) + variation.w * 37.0;
+        float cycle = floor(beat);
+        float phase = (beat - cycle) / u.spark.x;
+        if (phase >= 1.0) {
+          out.position = float4(2.0, 2.0, 0.0, 1.0);
+          out.size = 0.0;
+          out.color = float3(0.0, 0.0, 0.0);
+          return out;
+        }
+        life = smoothstep(0.0, 0.3, phase) * (1.0 - smoothstep(0.7, 1.0, phase)) / (0.7 * u.spark.x);
+        place.x = fract(place.x + fract(sin(cycle * 12.9898 + variation.w * 78.233) * 43758.5453));
+        place.y = fract(place.y + fract(sin(cycle * 39.3468 + variation.w * 11.135) * 24634.6345));
       }
-      float life = smoothstep(0.0, 0.3, phase) * (1.0 - smoothstep(0.7, 1.0, phase)) / (0.7 * u.spark.x);
-      place.x = fract(place.x + fract(sin(cycle * 12.9898 + variation.w * 78.233) * 43758.5453));
-      place.y = fract(place.y + fract(sin(cycle * 39.3468 + variation.w * 11.135) * 24634.6345));
       float flash = pow(0.5 + 0.5 * sin(time * u.spark.w * (0.6 + 0.8 * variation.z) + variation.w * 90.0), 8.0);
       float twinkle = life * (1.0 + u.spark.z * (flash - 0.1964));
 

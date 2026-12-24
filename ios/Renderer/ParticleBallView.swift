@@ -5,29 +5,60 @@ import UIKit
 final class ParticleBallView: ExpoView {
   let onReady = EventDispatcher()
   let onFailure = EventDispatcher()
+  let onQuality = EventDispatcher()
+  let onPace = EventDispatcher()
 
-  var identifier: String? {
-    didSet { if identifier != oldValue { bakeField() } }
+  struct Design: Equatable {
+    var identifier: String?
+    var look: String?
+    var strength = 1.0
+    var colors: [UIColor] = []
   }
-  var tints: [UIColor] = [] {
-    didSet { colors = Self.lightColors(tints) }
+
+  // call refresh() once the props are set
+  var design = Design()
+  var quality: Double? {
+    didSet { if quality != oldValue { pacer = FramePacer(quality: quality) } }
   }
+  var spin = WaveLayout.spin
   var calm = false
+  var framesPerSecond = ParticleBallView.usualRate {
+    didSet { if framesPerSecond != oldValue { setFrameRate() } }
+  }
+  var maximumPixels = ParticleBallView.usualPixels {
+    didSet { if maximumPixels != oldValue { setNeedsLayout() } }
+  }
+  var tellsPace = false
   var paused = false {
     didSet { if paused != oldValue { updateDisplayLink() } }
   }
+
+  static let usualRate = 60.0
+  static let usualPixels = 4_000_000.0
 
   private static let work = DispatchQueue(label: "particle-pair.ball", qos: .userInitiated)
   private static let largestScale: CGFloat = 2
   private static let startTime = 4.0
   private static let longestStep = 0.25
+  private static let paceInterval = 1.0
+  // more would make the main thread wait for the graphics card
+  private static let mostInFlight = 2
+  // #58a6ff
+  private static let blue = ParticleBallView.light(
+    UIColor(red: 88 / 255, green: 166 / 255, blue: 1, alpha: 1))!
 
   private var renderer: BallRenderer?
-  private var colors = ParticleBallView.lightColors([])
+  private var shown = Design()
+  private var shownQuality = 1.0
+  private var look = BallLook.nebula
+  private var tints: [BallLook.Tint] = []
+  private var pacer = FramePacer(quality: nil)
+  private var refreshing = false
+  private var inFlight = 0
+  private var lastPace: CFTimeInterval = 0
   private var displayLink: CADisplayLink?
   private var clock = ParticleBallView.startTime
   private var lastFrame: CFTimeInterval?
-  private var bakeRequest = 0
   private var starting = false
   private var failed = false
   private var foreground = true
@@ -59,8 +90,13 @@ final class ParticleBallView: ExpoView {
   override func layoutSubviews() {
     super.layoutSubviews()
     let scale = min(window?.screen.scale ?? Self.largestScale, Self.largestScale)
-    let size = CGSize(
+    var size = CGSize(
       width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
+    let over = (size.width * size.height / max(1, maximumPixels)).squareRoot()
+    if over > 1 {
+      size.width = max(1, (size.width / over).rounded(.down))
+      size.height = max(1, (size.height / over).rounded(.down))
+    }
     metalLayer.contentsScale = scale
     if size.width >= 1, size.height >= 1 { metalLayer.drawableSize = size }
   }
@@ -90,9 +126,12 @@ final class ParticleBallView: ExpoView {
     starting = true
     metalLayer.device = device
     let format = metalLayer.pixelFormat
+    let design = design
+    let look = BallLook.named(design.look)
+    let quality = pacer.quality
     Self.work.async { [weak self] in
       let result = Result {
-        try BallRenderer(device: device, outputFormat: format, identifier: nil)
+        try BallRenderer(device: device, outputFormat: format, look: look, quality: quality)
       }
       DispatchQueue.main.async {
         guard let self else { return }
@@ -100,7 +139,9 @@ final class ParticleBallView: ExpoView {
         switch result {
         case .success(let renderer):
           self.renderer = renderer
-          self.bakeField()
+          self.shownQuality = quality
+          self.apply(Design(look: design.look, strength: design.strength, colors: design.colors))
+          self.refresh()
           self.updateDisplayLink()
           self.onReady()
         case .failure(let error):
@@ -118,17 +159,46 @@ final class ParticleBallView: ExpoView {
     onFailure(["reason": reason])
   }
 
-  private func bakeField() {
-    guard renderer != nil else { return }
-    bakeRequest += 1
-    let request = bakeRequest
-    let code = identifier.flatMap(PairCode.identifier(fromBase64URL:))
+  // makes what's new off the main thread, the ball stays as it was until all of it is ready
+  func refresh() {
+    guard let renderer, !refreshing else { return }
+    let next = design
+    let quality = pacer.quality
+    let look = BallLook.named(next.look)
+    let newSparks = look.clouds != self.look.clouds || quality != shownQuality
+    let newShape = next.look != shown.look || next.strength != shown.strength
+    guard newSparks || newShape || next.identifier != shown.identifier else { return apply(next) }
+    refreshing = true
+    let code = next.identifier.flatMap(PairCode.identifier(fromBase64URL:))
+    let newField = newShape || next.identifier != shown.identifier
+    let device = renderer.device
     Self.work.async { [weak self] in
-      let field = CodeField.bake(code)
+      let result = Result {
+        (
+          sparks: newSparks ? try BallRenderer.sparks(device, look, quality: quality) : nil,
+          field: newField ? CodeField.bake(code, depth: min(0.9, look.depth * next.strength)) : nil
+        )
+      }
       DispatchQueue.main.async {
-        guard let self, request == self.bakeRequest, let renderer = self.renderer else { return }
+        guard let self else { return }
+        self.refreshing = false
         do {
-          try renderer.show(field: field, at: self.clock)
+          let made = try result.get()
+          if let sparks = made.sparks {
+            renderer.show(sparks: sparks)
+            self.shownQuality = quality
+            self.pacer.restart()
+          }
+          if let field = made.field {
+            // no melt on a look change
+            if newShape {
+              try renderer.show(field: field)
+            } else {
+              try renderer.melt(into: field, at: self.clock)
+            }
+          }
+          self.apply(next)
+          self.refresh()
         } catch {
           self.fail(String(describing: error))
         }
@@ -136,13 +206,19 @@ final class ParticleBallView: ExpoView {
     }
   }
 
+  private func apply(_ design: Design) {
+    shown = design
+    look = BallLook.named(design.look)
+    tints = look.tints(design.colors.compactMap(Self.light), fallback: Self.blue)
+  }
+
   private func updateDisplayLink() {
     let running = window != nil && foreground && !paused && renderer != nil
     if running, displayLink == nil {
       let link = CADisplayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.tick))
-      link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-      link.add(to: .main, forMode: .common)
       displayLink = link
+      setFrameRate()
+      link.add(to: .main, forMode: .common)
     } else if !running {
       displayLink?.invalidate()
       displayLink = nil
@@ -150,37 +226,56 @@ final class ParticleBallView: ExpoView {
     }
   }
 
+  private func setFrameRate() {
+    let most = Float(min(max(1, framesPerSecond), 120))
+    displayLink?.preferredFrameRateRange = CAFrameRateRange(
+      minimum: min(30, most), maximum: most, preferred: most)
+  }
+
   fileprivate func drawFrame(at timestamp: CFTimeInterval) {
-    guard let renderer, bounds.width >= 1, bounds.height >= 1 else { return }
-    if let lastFrame { clock += min(Self.longestStep, max(0, timestamp - lastFrame)) }
+    guard let renderer, bounds.width >= 1, bounds.height >= 1, inFlight < Self.mostInFlight
+    else { return }
+    let pause = 1 / max(1, framesPerSecond)
+    // minus a bit so a screen at exactly this rate isn't halved
+    if let lastFrame, timestamp - lastFrame < pause - 0.0015 { return }
+    let gap = lastFrame.map { min(Self.longestStep, max(0, timestamp - $0)) } ?? 0
     lastFrame = timestamp
+    clock += gap
+    if gap > 0, pacer.add(gap: gap, pause: pause) {
+      onQuality(["quality": pacer.quality])
+      refresh()
+    }
+    if tellsPace, timestamp - lastPace >= Self.paceInterval {
+      lastPace = timestamp
+      onPace(["fps": pacer.framesPerSecond])
+    }
     autoreleasepool {
       guard let drawable = metalLayer.nextDrawable() else { return }
       do {
-        try renderer.draw(into: drawable, time: clock, colors: colors, calm: calm)
+        inFlight += 1
+        try renderer.draw(
+          into: drawable, time: clock, look: look, tints: tints, spin: spin, calm: calm
+        ) { [weak self] in
+          DispatchQueue.main.async { self?.inFlight -= 1 }
+        }
       } catch {
         fail(String(describing: error))
       }
     }
   }
 
-  private static func lightColors(_ tints: [UIColor]) -> [SIMD3<Float>] {
-    let fallback: [SIMD3<Float>] = [
-      SIMD3(0.08, 0.9, 0.74), SIMD3(1, 0.16, 0.62), SIMD3(0.22, 0.42, 1),
-    ]
-    let converted = tints.compactMap { tint -> SIMD3<Float>? in
-      var red: CGFloat = 0
-      var green: CGFloat = 0
-      var blue: CGFloat = 0
-      guard tint.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return nil }
-      let light = SIMD3<Float>(
-        [red, green, blue].map { channel in
-          let value = min(1, max(0, Double(channel)))
-          return Float(value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4))
-        })
-      return light.max() > 0 ? light / light.max() : nil
-    }
-    return converted.isEmpty ? fallback : (0..<3).map { converted[$0 % converted.count] }
+  // linear light, brightest channel 1, nil for black
+  private static func light(_ color: UIColor) -> SIMD3<Float>? {
+    var red: CGFloat = 0
+    var green: CGFloat = 0
+    var blue: CGFloat = 0
+    guard color.getRed(&red, green: &green, blue: &blue, alpha: nil) else { return nil }
+    let light = SIMD3<Float>(
+      [red, green, blue].map { channel in
+        let value = min(1, max(0, Double(channel)))
+        return Float(value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4))
+      })
+    return light.max() > 0 ? light / light.max() : nil
   }
 }
 
