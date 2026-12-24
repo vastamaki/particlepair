@@ -39,7 +39,6 @@ public class ParticlePairModule: Module {
         view.tellsPace = value ?? false
       }
       Prop("paused") { (view: ParticleBallView, value: Bool?) in view.paused = value ?? false }
-      Prop("calm") { (view: ParticleBallView, value: Bool?) in view.calm = value ?? false }
       OnViewDidUpdateProps { (view: ParticleBallView) in view.refresh() }
     }
 

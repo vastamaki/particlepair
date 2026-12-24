@@ -91,13 +91,9 @@ There are also `maxPixels` and the callbacks `onBackend`, `onQuality`, `onFallba
 
 `backend`, `onBackend`, `onFallback`, `onFrame` and `className` are for the web only: on iOS there is one way of drawing, no canvas to hand over and no CSS. The rest works the same on both.
 
-The native ball's `style` is React Native's, and its `color` is any colour React Native reads. Its `handle` has no `canvas`, `backend` or `destroy`. More than 60 `fps` needs `CADisableMinimumFrameDurationOnPhone` in the `Info.plist`. It also takes:
+The native ball's `style` is React Native's, and its `color` is any colour React Native reads, or a list of up to three that Nebula takes in place of its own. Its `handle` has no `canvas`, `backend` or `destroy`. More than 60 `fps` needs `CADisableMinimumFrameDurationOnPhone` in the `Info.plist`.
 
-| Prop      |                                                                |
-| --------- | -------------------------------------------------------------- |
-| `colors`  | Up to three colours in place of the nebula's own.              |
-| `calm`    | Slower and stiller. Give it the phone's reduce motion setting. |
-| `onReady` | Once the ball can be drawn, a good time to fade it in.         |
+With the phone's Reduce Motion on, the ball is slower and stiller; its code turns as fast as ever. There is one more callback, `onReady`, once the ball can be drawn: a good time to fade it in.
 
 The native scanner's `onStatus` comes at most ten times a second, and while it reads it also gives the ball's `size` as a share of the picture, for a hint to come closer or move back. `exposure` can be any part of a stop, so the `step` that `onExposure` tells is 0.
 

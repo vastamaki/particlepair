@@ -21,7 +21,6 @@ final class ParticleBallView: ExpoView {
     didSet { if quality != oldValue { pacer = FramePacer(quality: quality) } }
   }
   var spin = WaveLayout.spin
-  var calm = false
   var framesPerSecond = ParticleBallView.usualRate {
     didSet { if framesPerSecond != oldValue { setFrameRate() } }
   }
@@ -62,6 +61,7 @@ final class ParticleBallView: ExpoView {
   private var starting = false
   private var failed = false
   private var foreground = true
+  private var calm = UIAccessibility.isReduceMotionEnabled
 
   override class var layerClass: AnyClass { CAMetalLayer.self }
   private var metalLayer: CAMetalLayer { layer as! CAMetalLayer }
@@ -81,6 +81,9 @@ final class ParticleBallView: ExpoView {
     center.addObserver(
       self, selector: #selector(enterForeground),
       name: UIApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(
+      self, selector: #selector(readReduceMotion),
+      name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
   }
 
   deinit {
@@ -118,6 +121,10 @@ final class ParticleBallView: ExpoView {
   @objc private func enterForeground() {
     foreground = true
     updateDisplayLink()
+  }
+
+  @objc private func readReduceMotion() {
+    calm = UIAccessibility.isReduceMotionEnabled
   }
 
   private func start() {

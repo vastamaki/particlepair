@@ -22,7 +22,6 @@ export interface NativeBallProps extends ViewProps {
   quality?: number;
   framesPerSecond?: number;
   maximumPixels?: number;
-  calm?: boolean;
   paused?: boolean;
   tellsPace?: boolean;
   onReady?: () => void;

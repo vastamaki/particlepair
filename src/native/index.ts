@@ -1,7 +1,13 @@
 import { native } from "./module";
 
 export { idToText, textToId } from "../code/frame";
-export { ParticlePair, type ParticlePairHandle, type ParticlePairId, type ParticlePairProps } from "./particle-pair";
+export {
+  ParticlePair,
+  type ParticlePairColor,
+  type ParticlePairHandle,
+  type ParticlePairId,
+  type ParticlePairProps,
+} from "./particle-pair";
 export {
   type CameraState,
   type Exposure,

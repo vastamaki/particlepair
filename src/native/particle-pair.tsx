@@ -7,12 +7,15 @@ import { NativeBall } from "./module";
 /** 8 bytes, or 11 chars of base64url, or nothing for a ball with no code */
 export type ParticlePairId = Uint8Array | string | null | undefined;
 
+/** One colour, or up to three for the "nebula" look */
+export type ParticlePairColor = string | readonly string[];
+
 export interface ParticlePairHandle {
   readonly quality: number;
   /** Measured over the last second or so, told once a second */
   readonly fps: number;
   setId(id: ParticlePairId): void;
-  setColor(color: string | undefined): void;
+  setColor(color: ParticlePairColor | undefined): void;
   setLook(look: LookName | undefined, strength?: number): void;
   setPaused(paused: boolean): void;
 }
@@ -22,10 +25,8 @@ export interface ParticlePairProps extends Omit<ViewProps, "id"> {
   id?: ParticlePairId;
   /** Short text instead of an id, max 8 bytes of UTF-8 */
   text?: string;
-  /** Any colour React Native reads, only the hue is used */
-  color?: string;
-  /** Up to three colours instead of the "nebula" look's own */
-  colors?: readonly string[];
+  /** Any colour React Native reads, only the hue is used. A list of up to three replaces the "nebula" look's own */
+  color?: ParticlePairColor;
   /** "nebula" (default), "dust" or "glow" */
   look?: LookName;
   /** Code strength as a multiple of the look's own, default 1 */
@@ -34,8 +35,6 @@ export interface ParticlePairProps extends Omit<ViewProps, "id"> {
   spin?: number;
   /** Share of sparks drawn, or "auto" (default) to drop some when frames run long */
   quality?: "auto" | number;
-  /** Slower and stiller, for people who ask for less motion */
-  calm?: boolean;
   paused?: boolean;
   /** Max frames per second, default 60 */
   fps?: number;
@@ -58,8 +57,12 @@ function codeOf(id: ParticlePairId): string | null {
   return toBase64Url(bytes);
 }
 
-const processed = (colors: readonly string[]): ProcessedColorValue[] =>
-  colors.map((color) => processColor(color)).filter((color) => color != null);
+function coloursOf(look: LookName, color: ParticlePairColor | undefined): ProcessedColorValue[] {
+  // nebula has three of its own, and only a list replaces them
+  const single = look === "nebula" ? [] : [typeof color === "string" ? color : SHAPE.colour];
+  const colours = color == null || typeof color === "string" ? single : color;
+  return colours.map((colour) => processColor(colour)).filter((colour) => colour != null);
+}
 
 const shareOf = (quality: "auto" | number) => (typeof quality === "number" ? Math.min(1, Math.max(0.05, quality)) : 1);
 
@@ -78,11 +81,9 @@ export function ParticlePair({
   text,
   look = DEFAULT_LOOK,
   color,
-  colors = [],
   strength = 1,
   spin,
   quality = "auto",
-  calm = false,
   paused = false,
   fps,
   maxPixels,
@@ -93,7 +94,7 @@ export function ParticlePair({
   ...view
 }: ParticlePairProps) {
   const [code, setCode] = useSettable(codeOf(text != null ? textToId(text) : givenId));
-  const [hue, setHue] = useSettable(color);
+  const [hue, setHue] = useSettable(color, String(color));
   const [shape, setShape] = useSettable({ look, strength }, `${look} ${strength}`);
   const [stopped, setStopped] = useSettable(paused);
   const told = useRef({ onError, handle });
@@ -129,10 +130,9 @@ export function ParticlePair({
       identifier={code}
       look={shape.look}
       strength={shape.strength}
-      colors={processed(shape.look === "nebula" ? colors : [hue ?? SHAPE.colour])}
+      colors={coloursOf(shape.look, hue)}
       spin={spin}
       quality={typeof quality === "number" ? quality : undefined}
-      calm={calm}
       paused={stopped}
       framesPerSecond={fps}
       maximumPixels={maxPixels}
