@@ -1,17 +1,21 @@
 {
   "name": "@vastamaki/particlepair",
   "version": "0.1.0",
-  "description": "A ball of glowing dust that carries a hidden 64-bit id, and the reader that gets the id back out through a phone's camera. WebGPU and WebGL2, with React components.",
+  "description": "A ball of glowing dust that carries a hidden 64-bit id, and the reader that gets the id back out through a phone's camera. WebGPU and WebGL2, with React components, and native on iOS for Expo apps.",
   "license": "PolyForm-Noncommercial-1.0.0",
   "type": "module",
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
     "./react": "./src/react/index.ts",
+    "./native": "./src/native/index.ts",
     "./testing": "./src/testing/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "ios",
+    "!ios/Parity",
+    "expo-module.config.json"
   ],
   "workspaces": [
     "example"
@@ -25,10 +29,18 @@
     "format": "biome check --write"
   },
   "peerDependencies": {
-    "react": ">=18"
+    "expo": "*",
+    "react": ">=18",
+    "react-native": "*"
   },
   "peerDependenciesMeta": {
+    "expo": {
+      "optional": true
+    },
     "react": {
+      "optional": true
+    },
+    "react-native": {
       "optional": true
     }
   },
@@ -36,7 +48,9 @@
     "@biomejs/biome": "^2.6.11",
     "@types/bun": "^1.5.0",
     "@types/react": "^19.3.4",
+    "expo": "59.0.3",
     "react": "^19.3.1",
+    "react-native": "0.89.1",
     "typescript": "^7.1.2"
   },
   "dependencies": {

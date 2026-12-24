@@ -48,6 +48,17 @@ const scanner = createScanner({ onFound }); // push(ImageData, seconds) frames i
 const reader = new ParticlePairReader(); // or read frames yourself, on any thread
 ```
 
+In an Expo app on iOS, the same two components, drawn with Metal and read in Swift:
+
+```tsx
+import { isAvailable, ParticlePair, ParticlePairScanner } from "@vastamaki/particlepair/native";
+
+<ParticlePair id={sessionId} style={{ flex: 1 }} />;
+<ParticlePairScanner style={{ flex: 1 }} onFound={(id, code) => claim(code)} />;
+```
+
+It needs iOS 17, a development build (not Expo Go) and `NSCameraUsageDescription` in the app's `Info.plist`. There is no Android version: there `isAvailable` is `false`, the ball draws nothing and calls `onError`, and the scanner's `onCamera` says `unavailable`.
+
 ### `<ParticlePair>` props
 
 | Prop          | Default    |                                                                                                               |
@@ -76,6 +87,18 @@ There are also `maxPixels` and the callbacks `onBackend`, `onQuality`, `onFallba
 | `exposure`, `onExposure` | Asks the camera for more or less exposure, in stops, and tells what it answered. Only some browsers allow it. |
 | `children`               | Drawn over the camera's picture: a ring to aim with, a hint.                                                  |
 
+### On iOS
+
+The native ball takes `id`, `text`, `look` (`"nebula"` or `"dust"`), `color`, `paused` and `onError` from above, and:
+
+| Prop      |                                                                |
+| --------- | -------------------------------------------------------------- |
+| `colors`  | Up to three colours in place of the nebula's own.              |
+| `calm`    | Slower and stiller. Give it the phone's reduce motion setting. |
+| `onReady` | Once the ball can be drawn, a good time to fade it in.         |
+
+The native scanner takes `onFound`, `onStatus`, `onCamera`, `paused` and `children`. While it reads, `onStatus` also gives the ball's `size` as a share of the picture, for a hint to come closer or move back. Hold the phone 20 to 30 cm away: an iPhone's main camera can't focus much closer than that.
+
 ## Looks
 
 | Look     | Sparks                |                                                                    |
@@ -95,7 +118,7 @@ All three carry the same code in the same way.
 5. **The reader adds frames up.** It finds the ball in each camera frame, takes off the light of the room and of the screen's own black, lays the ball flat, turns it back by the clock and adds it to a running sum. The code stays put in the sum and grows; the grain is different in every frame and averages away. It also works out from the sum how large the ball really is and how far the screen is turned away from the camera, and frames that are white or smeared count for less.
 6. **The nearest id wins.** The reader measures the 160 waves in the sum, weighs each bit by how sure it is, and looks for the valid codeword closest to the reading. All waves are drawn equally strong, so one that stands far above the rest is a slope in the light and hardly counts. It accepts an id only when the reading and the codeword correlate by 0.775 or more; in recordings from a phone, grain alone never got over 0.735.
 
-The details are in the source: `src/code/` (framing and waves), `src/render/` (drawing, in WebGPU and WebGL2), `src/read/` (the reader), `src/react/` (the two components) and `src/testing/` (a model phone camera for the tests).
+The details are in the source: `src/code/` (framing and waves), `src/render/` (drawing, in WebGPU and WebGL2), `src/read/` (the reader), `src/react/` (the two components), `src/testing/` (a model phone camera for the tests), and `src/native/` with `ios/` (the components for Expo and the Swift behind them).
 
 ## Run the example
 
@@ -118,9 +141,12 @@ bun run typecheck
 bun run check
 ```
 
+On a Mac with Xcode the tests also build the iOS reader and check that it answers the same as the one in TypeScript, on the same frame. Change the two together.
+
 ## Limits
 
 - **Measured on one phone.** An iPhone in Safari read the ball off a desktop monitor in about a second and a half. Its recordings of an LCD seen from the side, played back to the reader, take about a second on average and up to four. Other phones, screens and lighting have not been measured.
+- **The iOS version was tried on one iPhone**, which read the ball off another screen. It draws no `glow` look and always turns at the default `spin`.
 - **The whole ball must be in the camera's picture, on a ground darker than the ball.**
 - **Ball and scanner must agree on `spin`.**
 - **A slower turn or a weaker code takes longer to read.**
